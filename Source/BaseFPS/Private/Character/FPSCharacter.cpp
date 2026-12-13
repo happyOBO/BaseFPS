@@ -3,17 +3,48 @@
 #include "Character/FPSCharacter.h"
 
 #include "BaseFPS.h"
+#include "Camera/CameraComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/CollisionProfile.h"
 #include "EnhancedInputComponent.h"
 #include "InputAction.h"
 #include "InputActionValue.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(FPSCharacter)
 
+namespace FPSCharacterPrivate
+{
+	const FName HeadSocketName(TEXT("head"));
+}
+
 AFPSCharacter::AFPSCharacter(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
 {
 	// Movement ticks on UCharacterMovementComponent; the actor itself has nothing to tick.
 	PrimaryActorTick.bCanEverTick = false;
+
+	// Half height matches the mannequin's -96 cm mesh offset set in BP_PlayerCharacter.
+	GetCapsuleComponent()->SetCapsuleSize(34.0f, 96.0f);
+
+	// The inherited body mesh is what other players see; it also casts the owner's shadow.
+	GetMesh()->SetOwnerNoSee(true);
+	GetMesh()->FirstPersonPrimitiveType = EFirstPersonPrimitiveType::WorldSpaceRepresentation;
+
+	FirstPersonMesh = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("FirstPersonMesh"));
+	FirstPersonMesh->SetupAttachment(GetMesh());
+	FirstPersonMesh->SetOnlyOwnerSee(true);
+	FirstPersonMesh->FirstPersonPrimitiveType = EFirstPersonPrimitiveType::FirstPerson;
+	FirstPersonMesh->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
+
+	FirstPersonCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("FirstPersonCamera"));
+	FirstPersonCamera->SetupAttachment(FirstPersonMesh, FPSCharacterPrivate::HeadSocketName);
+	FirstPersonCamera->SetRelativeLocationAndRotation(FVector(2.8f, 5.9f, 0.0f), FRotator(0.0f, 90.0f, -90.0f));
+	FirstPersonCamera->bUsePawnControlRotation = true;
+	FirstPersonCamera->SetEnableFirstPersonFieldOfView(true);
+	FirstPersonCamera->SetEnableFirstPersonScale(true);
+	FirstPersonCamera->FirstPersonFieldOfView = 70.0f;
+	FirstPersonCamera->FirstPersonScale = 0.6f;
 }
 
 void AFPSCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
