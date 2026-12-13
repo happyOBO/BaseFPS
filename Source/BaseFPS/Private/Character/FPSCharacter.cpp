@@ -2,6 +2,7 @@
 
 #include "Character/FPSCharacter.h"
 
+#include "AbilitySystemComponent.h"
 #include "BaseFPS.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -10,6 +11,7 @@
 #include "EnhancedInputComponent.h"
 #include "InputAction.h"
 #include "InputActionValue.h"
+#include "Player/FPSPlayerState.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(FPSCharacter)
 
@@ -80,6 +82,85 @@ void AFPSCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 	EnhancedInput->BindAction(LookAction, ETriggerEvent::Triggered, this, &ThisClass::Look);
 	EnhancedInput->BindAction(JumpAction, ETriggerEvent::Started, this, &ACharacter::Jump);
 	EnhancedInput->BindAction(JumpAction, ETriggerEvent::Completed, this, &ACharacter::StopJumping);
+}
+
+void AFPSCharacter::PossessedBy(AController* NewController)
+{
+	Super::PossessedBy(NewController);
+
+	// Server: Super has assigned PlayerState from the new controller.
+	InitAbilitySystem();
+}
+
+void AFPSCharacter::OnRep_PlayerState()
+{
+	Super::OnRep_PlayerState();
+
+	// Clients: the PlayerState arrived (or changed) through replication.
+	InitAbilitySystem();
+}
+
+void AFPSCharacter::UnPossessed()
+{
+	// Before Super: APawn::UnPossessed clears PlayerState, and a destroyed pawn is unpossessed before EndPlay.
+	UninitAbilitySystem();
+
+	Super::UnPossessed();
+}
+
+void AFPSCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	// Covers pawns that are never unpossessed here, such as simulated proxies of other players on a client.
+	UninitAbilitySystem();
+
+	Super::EndPlay(EndPlayReason);
+}
+
+UAbilitySystemComponent* AFPSCharacter::GetAbilitySystemComponent() const
+{
+	const AFPSPlayerState* FPSPlayerState = GetPlayerState<AFPSPlayerState>();
+	if (!IsValid(FPSPlayerState))
+	{
+		return nullptr;
+	}
+
+	return FPSPlayerState->GetAbilitySystemComponent();
+}
+
+void AFPSCharacter::InitAbilitySystem()
+{
+	// Pawns without an AFPSPlayerState (AI, or before replication) have no player ASC; OnRep_PlayerState retries on clients.
+	AFPSPlayerState* FPSPlayerState = GetPlayerState<AFPSPlayerState>();
+	if (!IsValid(FPSPlayerState))
+	{
+		return;
+	}
+
+	UAbilitySystemComponent* AbilitySystem = FPSPlayerState->GetAbilitySystemComponent();
+	if (!IsValid(AbilitySystem))
+	{
+		UE_LOG(LogBaseFPS, Error, TEXT("%s: %s has no AbilitySystemComponent"), *GetNameSafe(this), *GetNameSafe(FPSPlayerState));
+		return;
+	}
+
+	AbilitySystem->InitAbilityActorInfo(FPSPlayerState, this);
+}
+
+void AFPSCharacter::UninitAbilitySystem()
+{
+	UAbilitySystemComponent* AbilitySystem = GetAbilitySystemComponent();
+	if (!IsValid(AbilitySystem))
+	{
+		return;
+	}
+
+	// A respawned pawn may already be the avatar; only detach ourselves.
+	if (AbilitySystem->GetAvatarActor() != this)
+	{
+		return;
+	}
+
+	AbilitySystem->SetAvatarActor(nullptr);
 }
 
 void AFPSCharacter::Move(const FInputActionValue& Value)
