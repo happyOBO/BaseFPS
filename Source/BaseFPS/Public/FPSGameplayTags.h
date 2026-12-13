@@ -1,0 +1,20 @@
+// Copyright BaseFPS. All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "NativeGameplayTags.h"
+
+/**
+ * Native gameplay tags. Registered with the tag manager when the module loads, so assets can pick them
+ * without an ini entry and code gets a compile error on a typo.
+ */
+namespace FPSGameplayTags
+{
+	BASEFPS_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Input_Move);
+	BASEFPS_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Input_Look);
+	BASEFPS_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Input_Jump);
+	BASEFPS_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Input_Sprint);
+
+	BASEFPS_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(State_Sprinting);
+}

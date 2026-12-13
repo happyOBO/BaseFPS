@@ -3,14 +3,16 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "AbilitySystem/FPSAbilitySet.h"
 #include "AbilitySystemInterface.h"
 #include "GameFramework/Character.h"
+#include "GameplayTagContainer.h"
 
 #include "FPSCharacter.generated.h"
 
 class UAbilitySystemComponent;
 class UCameraComponent;
-class UInputAction;
+class UFPSInputConfig;
 class UInputComponent;
 class USkeletalMeshComponent;
 struct FInputActionValue;
@@ -44,11 +46,17 @@ protected:
 	/** Server (PossessedBy) and owning/simulated clients (OnRep_PlayerState) both call this. */
 	void InitAbilitySystem();
 
-	/** Detaches this pawn from the ASC if it is still the avatar. */
+	/** Takes back this pawn's grants and detaches it from the ASC it was initialized with. */
 	void UninitAbilitySystem();
 
 	void Move(const FInputActionValue& Value);
 	void Look(const FInputActionValue& Value);
+
+	/** Presses the granted abilities whose spec carries InputTag: forwards the press if active, activates otherwise. */
+	void Input_AbilityInputTagPressed(FGameplayTag InputTag);
+
+	/** Forwards the release to the active abilities whose spec carries InputTag. */
+	void Input_AbilityInputTagReleased(FGameplayTag InputTag);
 
 protected:
 	/** Owner-only first person mesh. Copies the body pose through its anim instance. Mesh and anim class are set in BP. */
@@ -59,15 +67,19 @@ protected:
 	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<UCameraComponent> FirstPersonCamera = nullptr;
 
-	/** Axis2D: X = right, Y = forward. Assigned in BP_PlayerCharacter. */
+	/** Input actions by tag (DA_InputConfig_Player). Assigned in BP_PlayerCharacter. */
 	UPROPERTY(EditDefaultsOnly, Category = "Input")
-	TObjectPtr<UInputAction> MoveAction = nullptr;
+	TObjectPtr<UFPSInputConfig> InputConfig = nullptr;
 
-	/** Axis2D: X = yaw, Y = pitch. */
-	UPROPERTY(EditDefaultsOnly, Category = "Input")
-	TObjectPtr<UInputAction> LookAction = nullptr;
+	/** Granted by the server on possession, taken back on unpossession (DA_AbilitySet_Player). */
+	UPROPERTY(EditDefaultsOnly, Category = "AbilitySystem")
+	TObjectPtr<UFPSAbilitySet> AbilitySet = nullptr;
 
-	/** Boolean. */
-	UPROPERTY(EditDefaultsOnly, Category = "Input")
-	TObjectPtr<UInputAction> JumpAction = nullptr;
+	/** What AbilitySet granted to the current ASC. Server only. */
+	UPROPERTY(Transient)
+	FFPSAbilitySet_GrantedHandles GrantedAbilityHandles;
+
+	/** The ASC this pawn was initialized with. Uninit uses it even after PlayerState was cleared or replaced. */
+	UPROPERTY(Transient)
+	TWeakObjectPtr<UAbilitySystemComponent> CachedAbilitySystem = nullptr;
 };

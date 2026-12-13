@@ -22,17 +22,29 @@ public:
 
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	virtual void PreAttributeChange(const FGameplayAttribute& Attribute, float& NewValue) override;
+	virtual void PostAttributeChange(const FGameplayAttribute& Attribute, float OldValue, float NewValue) override;
 	virtual void PostGameplayEffectExecute(const FGameplayEffectModCallbackData& Data) override;
 
 	ATTRIBUTE_ACCESSORS_BASIC(UFPSAttributeSet, Health)
 	ATTRIBUTE_ACCESSORS_BASIC(UFPSAttributeSet, MaxHealth)
+	ATTRIBUTE_ACCESSORS_BASIC(UFPSAttributeSet, Stamina)
+	ATTRIBUTE_ACCESSORS_BASIC(UFPSAttributeSet, MaxStamina)
 
 protected:
+	/** Lowers CurrentValue's attribute to MaxValue through the ASC when a maximum dropped below it. */
+	void ClampCurrentToMax(const FGameplayAttribute& Attribute, float CurrentValue, float MaxValue);
+
 	UFUNCTION()
 	void OnRep_Health(const FGameplayAttributeData& OldValue);
 
 	UFUNCTION()
 	void OnRep_MaxHealth(const FGameplayAttributeData& OldValue);
+
+	UFUNCTION()
+	void OnRep_Stamina(const FGameplayAttributeData& OldValue);
+
+	UFUNCTION()
+	void OnRep_MaxStamina(const FGameplayAttributeData& OldValue);
 
 protected:
 	UPROPERTY(BlueprintReadOnly, ReplicatedUsing = OnRep_Health, Category = "Attributes|Health")
@@ -40,4 +52,10 @@ protected:
 
 	UPROPERTY(BlueprintReadOnly, ReplicatedUsing = OnRep_MaxHealth, Category = "Attributes|Health")
 	FGameplayAttributeData MaxHealth;
+
+	UPROPERTY(BlueprintReadOnly, ReplicatedUsing = OnRep_Stamina, Category = "Attributes|Stamina")
+	FGameplayAttributeData Stamina;
+
+	UPROPERTY(BlueprintReadOnly, ReplicatedUsing = OnRep_MaxStamina, Category = "Attributes|Stamina")
+	FGameplayAttributeData MaxStamina;
 };
