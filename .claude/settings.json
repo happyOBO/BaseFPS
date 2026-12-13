@@ -1,0 +1,22 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./Intermediate/**)",
+      "Read(./Binaries/**)",
+      "Read(./Saved/**)",
+      "Read(./DerivedDataCache/**)",
+      "Read(./Plugins/**/Intermediate/**)",
+      "Read(./Plugins/**/Binaries/**)",
+      "Read(./**/*.generated.h)"
+    ],
+    "allow": [
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git show:*)",
+      "Bash(git log:*)",
+      "Bash(git ls-files:*)",
+      "Write(./Docs/CODE_REVIEW_*)",
+      "Write(./Docs/CODE_PLAN_*)"
+    ]
+  }
+}

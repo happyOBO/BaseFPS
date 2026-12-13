@@ -54,6 +54,8 @@ Content/BaseFPS/
 - 멤버 포인터는 `TObjectPtr<>`를 쓰고, `UPROPERTY()`를 반드시 붙인다. 이게 없으면 GC가 추적하지 못한다.
 - 네트워크: 처음부터 **서버 권한(Server Authority)** 을 전제로 작성한다. `HasAuthority()`로 분기하고, `Replicated`/`ReplicatedUsing` 속성을 쓰며, RPC는 `Server_`/`Client_`/`Multicast_` 접두사로 이름 짓는다.
 
+> C++ 규칙 원본은 `.claude/rules/cpp-conventions.md`이다. 파일 형태, 로그, 네트워크, GAS, GC 규칙이 들어 있다. 위 표는 요약이며, 두 문서가 다르면 원본이 우선한다. 작업 흐름은 `/cpp-plan` → `/cpp-write` → `/cpp-review` 순서다.
+
 ## 4. Gameplay Tags
 
 계층형 이름을 쓴다. 코드에서 쓰는 태그는 C++ Native Tag로 선언한다.
