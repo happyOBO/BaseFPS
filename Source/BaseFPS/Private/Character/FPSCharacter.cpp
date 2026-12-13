@@ -4,6 +4,7 @@
 
 #include "AbilitySystem/Abilities/FPSGameplayAbility.h"
 #include "AbilitySystemComponent.h"
+#include "Animation/AnimInstance.h"
 #include "BaseFPS.h"
 #include "Camera/CameraComponent.h"
 #include "Character/FPSCharacterMovementComponent.h"
@@ -334,6 +335,8 @@ void AFPSCharacter::AttachWeapon()
 	// The root (first person mesh) carries the actor; the world mesh moves to the body so other players see it in hand.
 	Weapon->AttachToComponent(FirstPersonMesh, AttachRules, WeaponSocketName);
 
+	LinkWeaponAnimLayers();
+
 	USkeletalMeshComponent* WeaponWorldMesh = Weapon->GetWorldMesh();
 	if (!IsValid(WeaponWorldMesh))
 	{
@@ -341,6 +344,27 @@ void AFPSCharacter::AttachWeapon()
 	}
 
 	WeaponWorldMesh->AttachToComponent(GetMesh(), AttachRules, WeaponSocketName);
+}
+
+void AFPSCharacter::LinkWeaponAnimLayers()
+{
+	const UFPSWeaponData* WeaponData = Weapon->GetWeaponData();
+	if (!IsValid(WeaponData))
+	{
+		UE_LOG(LogBaseFPS, Warning, TEXT("%s: %s has no weapon data to take anim layers from"), *GetNameSafe(this), *GetNameSafe(Weapon));
+		return;
+	}
+
+	const TSubclassOf<UAnimInstance> AnimLayerClass = WeaponData->GetAnimLayerClass();
+	if (!IsValid(AnimLayerClass))
+	{
+		UE_LOG(LogBaseFPS, Warning, TEXT("%s: %s has no AnimLayerClass"), *GetNameSafe(this), *GetNameSafe(WeaponData));
+		return;
+	}
+
+	// Every machine links the layers on the body mesh. The first person mesh copies the body pose (ABP_FP_Copy), so the arms follow.
+	// Safe when OnRep_Weapon fires again: the engine skips layers already linked to this class (UAnimInstance::LinkAnimClassLayers).
+	GetMesh()->LinkAnimClassLayers(AnimLayerClass);
 }
 
 void AFPSCharacter::OnRep_Weapon()

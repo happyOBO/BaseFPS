@@ -8,6 +8,7 @@
 #include "FPSWeaponData.generated.h"
 
 class AFPSWeapon;
+class UAnimInstance;
 class UFPSAbilitySet;
 
 /**
@@ -29,6 +30,7 @@ public:
 	int32 GetMagazineSize() const { return MagazineSize; }
 	int32 GetInitialReserveAmmo() const { return InitialReserveAmmo; }
 	float GetReloadDuration() const { return ReloadDuration; }
+	TSubclassOf<UAnimInstance> GetAnimLayerClass() const { return AnimLayerClass; }
 
 protected:
 	/** Weapon actor to spawn (BP_Weapon_*). */
@@ -38,6 +40,10 @@ protected:
 	/** Fire and reload abilities with their input tags (DA_AbilitySet_Weapon_*). */
 	UPROPERTY(EditDefaultsOnly, Category = "Weapon")
 	TObjectPtr<UFPSAbilitySet> AbilitySet = nullptr;
+
+	/** Anim layers linked into the holder's body AnimBP while this weapon is held (ABP_WeaponLayers_*, implements ALI_FPSWeaponLayers). */
+	UPROPERTY(EditDefaultsOnly, Category = "Animation")
+	TSubclassOf<UAnimInstance> AnimLayerClass = nullptr;
 
 	/** Health removed by one hit. */
 	UPROPERTY(EditDefaultsOnly, Category = "Fire", meta = (ClampMin = "0.0"))

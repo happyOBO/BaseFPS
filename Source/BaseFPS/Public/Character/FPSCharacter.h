@@ -71,6 +71,9 @@ protected:
 	/** Attaches Weapon's first person mesh to FirstPersonMesh and its world mesh to the body mesh. Runs on every machine. */
 	void AttachWeapon();
 
+	/** Links the held weapon's anim layers into the body mesh's anim instance. Called from AttachWeapon on every machine. */
+	void LinkWeaponAnimLayers();
+
 	UFUNCTION()
 	void OnRep_Weapon();
 

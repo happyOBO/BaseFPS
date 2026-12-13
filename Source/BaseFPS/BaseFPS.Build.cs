@@ -14,7 +14,8 @@ public class BaseFPS : ModuleRules
 		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput", "GameplayAbilities", "GameplayTags" });
 
 		// GameplayTasks: base class of the ability tasks used in .cpp files (UAbilityTask -> UGameplayTask).
-		PrivateDependencyModuleNames.AddRange(new string[] { "GameplayTasks" });
+		// AnimGraphRuntime: UKismetAnimationLibrary (movement direction) in FPSAnimInstance.cpp.
+		PrivateDependencyModuleNames.AddRange(new string[] { "GameplayTasks", "AnimGraphRuntime" });
 
 		// Uncomment if you are using Slate UI
 		// PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore" });
