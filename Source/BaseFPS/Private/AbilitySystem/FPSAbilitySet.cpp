@@ -57,7 +57,8 @@ void FFPSAbilitySet_GrantedHandles::TakeFromAbilitySystem(UAbilitySystemComponen
 	}
 }
 
-void UFPSAbilitySet::GiveToAbilitySystem(UAbilitySystemComponent* AbilitySystem, FFPSAbilitySet_GrantedHandles& OutGrantedHandles) const
+void UFPSAbilitySet::GiveToAbilitySystem(UAbilitySystemComponent* AbilitySystem, FFPSAbilitySet_GrantedHandles& OutGrantedHandles,
+	UObject* SourceObject) const
 {
 	if (!IsValid(AbilitySystem))
 	{
@@ -80,7 +81,7 @@ void UFPSAbilitySet::GiveToAbilitySystem(UAbilitySystemComponent* AbilitySystem,
 		}
 
 		// The input tag goes into the spec's dynamic tags; AFPSCharacter finds abilities to press by it.
-		FGameplayAbilitySpec Spec(Entry.Ability);
+		FGameplayAbilitySpec Spec(Entry.Ability, 1, INDEX_NONE, SourceObject);
 		Spec.GetDynamicSpecSourceTags().AddTag(Entry.InputTag);
 		OutGrantedHandles.AddAbilitySpecHandle(AbilitySystem->GiveAbility(Spec));
 	}

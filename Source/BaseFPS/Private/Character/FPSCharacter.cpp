@@ -2,6 +2,7 @@
 
 #include "Character/FPSCharacter.h"
 
+#include "AbilitySystem/Abilities/FPSGameplayAbility.h"
 #include "AbilitySystemComponent.h"
 #include "BaseFPS.h"
 #include "Camera/CameraComponent.h"
@@ -14,7 +15,10 @@
 #include "Input/FPSInputConfig.h"
 #include "InputAction.h"
 #include "InputActionValue.h"
+#include "Net/UnrealNetwork.h"
 #include "Player/FPSPlayerState.h"
+#include "Weapon/FPSWeapon.h"
+#include "Weapon/FPSWeaponData.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(FPSCharacter)
 
@@ -111,6 +115,7 @@ void AFPSCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 		}
 
 		EnhancedInput->BindAction(Action.InputAction, ETriggerEvent::Started, this, &ThisClass::Input_AbilityInputTagPressed, Action.InputTag);
+		EnhancedInput->BindAction(Action.InputAction, ETriggerEvent::Triggered, this, &ThisClass::Input_AbilityInputTagHeld, Action.InputTag);
 		EnhancedInput->BindAction(Action.InputAction, ETriggerEvent::Completed, this, &ThisClass::Input_AbilityInputTagReleased, Action.InputTag);
 	}
 }
@@ -122,6 +127,9 @@ void AFPSCharacter::PossessedBy(AController* NewController)
 	// Server: Super has assigned PlayerState from the new controller.
 	InitAbilitySystem();
 
+	// The weapon lives with the pawn; its abilities, like the pawn's own, last while the pawn is possessed.
+	SpawnDefaultWeapon();
+
 	// Grants last while this pawn is possessed; UninitAbilitySystem takes them back.
 	UAbilitySystemComponent* AbilitySystem = CachedAbilitySystem.Get();
 	if (!IsValid(AbilitySystem))
@@ -129,13 +137,35 @@ void AFPSCharacter::PossessedBy(AController* NewController)
 		return;
 	}
 
-	if (!IsValid(AbilitySet))
+	if (IsValid(AbilitySet))
+	{
+		AbilitySet->GiveToAbilitySystem(AbilitySystem, GrantedAbilityHandles);
+	}
+	else
 	{
 		UE_LOG(LogBaseFPS, Warning, TEXT("%s: AbilitySet is not set"), *GetNameSafe(this));
+	}
+
+	if (!IsValid(Weapon))
+	{
 		return;
 	}
 
-	AbilitySet->GiveToAbilitySystem(AbilitySystem, GrantedAbilityHandles);
+	const UFPSWeaponData* WeaponData = Weapon->GetWeaponData();
+	if (!IsValid(WeaponData))
+	{
+		return;
+	}
+
+	const UFPSAbilitySet* WeaponAbilitySet = WeaponData->GetAbilitySet();
+	if (!IsValid(WeaponAbilitySet))
+	{
+		UE_LOG(LogBaseFPS, Warning, TEXT("%s: %s has no AbilitySet"), *GetNameSafe(this), *GetNameSafe(WeaponData));
+		return;
+	}
+
+	// The weapon is the source object, so its fire and reload abilities find it (and its ammo) through their spec.
+	WeaponAbilitySet->GiveToAbilitySystem(AbilitySystem, WeaponAbilityHandles, Weapon);
 }
 
 void AFPSCharacter::OnRep_PlayerState()
@@ -159,7 +189,23 @@ void AFPSCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	// Covers pawns that are never unpossessed here, such as simulated proxies of other players on a client.
 	UninitAbilitySystem();
 
+	// The server spawned the weapon for this pawn; clients lose their copy through replication.
+	if (HasAuthority() && IsValid(Weapon))
+	{
+		Weapon->Destroy();
+	}
+
+	Weapon = nullptr;
+
 	Super::EndPlay(EndPlayReason);
+}
+
+void AFPSCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+
+	// Everyone needs it: other players see the world mesh in this character's hand.
+	DOREPLIFETIME(ThisClass, Weapon);
 }
 
 UAbilitySystemComponent* AFPSCharacter::GetAbilitySystemComponent() const
@@ -208,6 +254,7 @@ void AFPSCharacter::UninitAbilitySystem()
 
 	// Server: takes back what PossessedBy granted. Clients hold no handles. Forgets the handles even without an ASC.
 	GrantedAbilityHandles.TakeFromAbilitySystem(AbilitySystem);
+	WeaponAbilityHandles.TakeFromAbilitySystem(AbilitySystem);
 
 	if (!IsValid(AbilitySystem))
 	{
@@ -221,6 +268,85 @@ void AFPSCharacter::UninitAbilitySystem()
 	}
 
 	AbilitySystem->SetAvatarActor(nullptr);
+}
+
+void AFPSCharacter::SpawnDefaultWeapon()
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	// Kept across unpossess and repossess; only the first possession spawns it.
+	if (IsValid(Weapon))
+	{
+		return;
+	}
+
+	if (!IsValid(DefaultWeaponData))
+	{
+		UE_LOG(LogBaseFPS, Warning, TEXT("%s: DefaultWeaponData is not set"), *GetNameSafe(this));
+		return;
+	}
+
+	const TSubclassOf<AFPSWeapon> WeaponClass = DefaultWeaponData->GetWeaponClass();
+	if (!IsValid(WeaponClass))
+	{
+		UE_LOG(LogBaseFPS, Error, TEXT("%s: %s has no WeaponClass"), *GetNameSafe(this), *GetNameSafe(DefaultWeaponData));
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	if (!IsValid(World))
+	{
+		return;
+	}
+
+	// Owner is this pawn: the owner chain reaches the PlayerController, which owner-only ammo and the owner-only mesh need.
+	FActorSpawnParameters SpawnParams;
+	SpawnParams.Owner = this;
+	SpawnParams.Instigator = this;
+	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+	AFPSWeapon* NewWeapon = World->SpawnActor<AFPSWeapon>(WeaponClass, GetActorTransform(), SpawnParams);
+	if (!IsValid(NewWeapon))
+	{
+		UE_LOG(LogBaseFPS, Error, TEXT("%s: failed to spawn %s"), *GetNameSafe(this), *GetNameSafe(WeaponClass));
+		return;
+	}
+
+	NewWeapon->InitializeWeapon(DefaultWeaponData);
+	Weapon = NewWeapon;
+
+	// The server gets no rep notify for its own write.
+	AttachWeapon();
+}
+
+void AFPSCharacter::AttachWeapon()
+{
+	if (!IsValid(Weapon))
+	{
+		return;
+	}
+
+	const FAttachmentTransformRules& AttachRules = FAttachmentTransformRules::SnapToTargetNotIncludingScale;
+
+	// The root (first person mesh) carries the actor; the world mesh moves to the body so other players see it in hand.
+	Weapon->AttachToComponent(FirstPersonMesh, AttachRules, WeaponSocketName);
+
+	USkeletalMeshComponent* WeaponWorldMesh = Weapon->GetWorldMesh();
+	if (!IsValid(WeaponWorldMesh))
+	{
+		return;
+	}
+
+	WeaponWorldMesh->AttachToComponent(GetMesh(), AttachRules, WeaponSocketName);
+}
+
+void AFPSCharacter::OnRep_Weapon()
+{
+	// Also fires again when a weapon reference that arrived before the weapon actor resolves.
+	AttachWeapon();
 }
 
 void AFPSCharacter::Move(const FInputActionValue& Value)
@@ -292,5 +418,45 @@ void AFPSCharacter::Input_AbilityInputTagReleased(FGameplayTag InputTag)
 
 		// Calls InputReleased on the active instances; inactive specs only clear their pressed flag.
 		AbilitySystem->AbilitySpecInputReleased(*Spec);
+	}
+}
+
+void AFPSCharacter::Input_AbilityInputTagHeld(FGameplayTag InputTag)
+{
+	UAbilitySystemComponent* AbilitySystem = GetAbilitySystemComponent();
+	if (!IsValid(AbilitySystem))
+	{
+		return;
+	}
+
+	TArray<FGameplayAbilitySpecHandle, TInlineAllocator<4>> SpecHandles;
+	FPSCharacterPrivate::GatherSpecHandlesWithInputTag(*AbilitySystem, InputTag, SpecHandles);
+
+	// Lyra's WhileInputActive: keeps trying while the key is down; the ability's cooldown paces it (automatic fire).
+	for (const FGameplayAbilitySpecHandle& SpecHandle : SpecHandles)
+	{
+		const FGameplayAbilitySpec* Spec = AbilitySystem->FindAbilitySpecFromHandle(SpecHandle);
+		if (Spec == nullptr)
+		{
+			continue;
+		}
+
+		if (Spec->IsActive())
+		{
+			continue;
+		}
+
+		const UFPSGameplayAbility* AbilityCDO = Cast<UFPSGameplayAbility>(Spec->Ability);
+		if (!IsValid(AbilityCDO))
+		{
+			continue;
+		}
+
+		if (!AbilityCDO->ShouldActivateWhileInputHeld())
+		{
+			continue;
+		}
+
+		AbilitySystem->TryActivateAbility(SpecHandle);
 	}
 }

@@ -29,6 +29,7 @@ public:
 	ATTRIBUTE_ACCESSORS_BASIC(UFPSAttributeSet, MaxHealth)
 	ATTRIBUTE_ACCESSORS_BASIC(UFPSAttributeSet, Stamina)
 	ATTRIBUTE_ACCESSORS_BASIC(UFPSAttributeSet, MaxStamina)
+	ATTRIBUTE_ACCESSORS_BASIC(UFPSAttributeSet, Damage)
 
 protected:
 	/** Lowers CurrentValue's attribute to MaxValue through the ASC when a maximum dropped below it. */
@@ -58,4 +59,8 @@ protected:
 
 	UPROPERTY(BlueprintReadOnly, ReplicatedUsing = OnRep_MaxStamina, Category = "Attributes|Stamina")
 	FGameplayAttributeData MaxStamina;
+
+	/** Meta attribute. Damage effects add to it on the server; PostGameplayEffectExecute moves it into Health and clears it. Not replicated. */
+	UPROPERTY(BlueprintReadOnly, Category = "Attributes|Damage")
+	FGameplayAttributeData Damage;
 };

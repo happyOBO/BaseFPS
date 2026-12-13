@@ -1,0 +1,63 @@
+// Copyright BaseFPS. All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Engine/DataAsset.h"
+
+#include "FPSWeaponData.generated.h"
+
+class AFPSWeapon;
+class UFPSAbilitySet;
+
+/**
+ * Definition of one weapon type (DA_Weapon_*): the actor to spawn, the abilities it grants, and its numbers.
+ * AFPSCharacter spawns WeaponClass and grants AbilitySet with the spawned weapon as the source object;
+ * the fire and reload abilities read the numbers through that weapon.
+ */
+UCLASS(BlueprintType, Const)
+class BASEFPS_API UFPSWeaponData : public UDataAsset
+{
+	GENERATED_BODY()
+
+public:
+	TSubclassOf<AFPSWeapon> GetWeaponClass() const { return WeaponClass; }
+	const UFPSAbilitySet* GetAbilitySet() const { return AbilitySet; }
+	float GetDamage() const { return Damage; }
+	float GetMaxRange() const { return MaxRange; }
+	float GetFireInterval() const { return FireInterval; }
+	int32 GetMagazineSize() const { return MagazineSize; }
+	int32 GetInitialReserveAmmo() const { return InitialReserveAmmo; }
+	float GetReloadDuration() const { return ReloadDuration; }
+
+protected:
+	/** Weapon actor to spawn (BP_Weapon_*). */
+	UPROPERTY(EditDefaultsOnly, Category = "Weapon")
+	TSubclassOf<AFPSWeapon> WeaponClass = nullptr;
+
+	/** Fire and reload abilities with their input tags (DA_AbilitySet_Weapon_*). */
+	UPROPERTY(EditDefaultsOnly, Category = "Weapon")
+	TObjectPtr<UFPSAbilitySet> AbilitySet = nullptr;
+
+	/** Health removed by one hit. */
+	UPROPERTY(EditDefaultsOnly, Category = "Fire", meta = (ClampMin = "0.0"))
+	float Damage = 20.0f;
+
+	/** Hitscan trace length. */
+	UPROPERTY(EditDefaultsOnly, Category = "Fire", meta = (ClampMin = "100.0", Units = "Centimeters"))
+	float MaxRange = 10000.0f;
+
+	/** Minimum time between shots. Applied as the fire ability's cooldown. */
+	UPROPERTY(EditDefaultsOnly, Category = "Fire", meta = (ClampMin = "0.01", Units = "Seconds"))
+	float FireInterval = 0.1f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Ammo", meta = (ClampMin = "1"))
+	int32 MagazineSize = 30;
+
+	/** Rounds outside the magazine when the weapon is spawned. */
+	UPROPERTY(EditDefaultsOnly, Category = "Ammo", meta = (ClampMin = "0"))
+	int32 InitialReserveAmmo = 90;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Ammo", meta = (ClampMin = "0.0", Units = "Seconds"))
+	float ReloadDuration = 2.0f;
+};

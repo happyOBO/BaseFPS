@@ -8,6 +8,14 @@ namespace FPSGameplayTags
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Input_Look, "Input.Look", "Look input (Axis2D). Bound natively by AFPSCharacter.");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Input_Jump, "Input.Jump", "Jump input. Bound natively by AFPSCharacter.");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Input_Sprint, "Input.Sprint", "Sprint input. Presses and releases abilities granted with this input tag.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Input_Fire, "Input.Fire", "Fire input. Presses abilities granted with this tag, and re-activates those that ask for it while held.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Input_Reload, "Input.Reload", "Reload input. Presses abilities granted with this input tag.");
 
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(State_Sprinting, "State.Sprinting", "Owned while the sprint ability is active. Stamina regeneration is off while it is present.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(State_Reloading, "State.Reloading", "Owned while a weapon reload ability is active. Blocks weapon fire.");
+
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Cooldown_Weapon_Fire, "Cooldown.Weapon.Fire", "Granted by GE_Cooldown_WeaponFire for the weapon's fire interval. Fire cannot activate while it is present.");
+
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Data_Damage, "Data.Damage", "SetByCaller magnitude: damage of one weapon hit (GE_Damage).");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Data_Cooldown, "Data.Cooldown", "SetByCaller magnitude: cooldown duration in seconds (GE_Cooldown_WeaponFire).");
 }

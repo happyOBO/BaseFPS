@@ -58,8 +58,12 @@ class BASEFPS_API UFPSAbilitySet : public UDataAsset
 	GENERATED_BODY()
 
 public:
-	/** Server only. Grants every entry to AbilitySystem and records the handles in OutGrantedHandles. */
-	void GiveToAbilitySystem(UAbilitySystemComponent* AbilitySystem, FFPSAbilitySet_GrantedHandles& OutGrantedHandles) const;
+	/**
+	 * Server only. Grants every entry to AbilitySystem and records the handles in OutGrantedHandles.
+	 * SourceObject is stored in each ability spec (e.g. the weapon that granted it); abilities read it with GetSourceObject.
+	 */
+	void GiveToAbilitySystem(UAbilitySystemComponent* AbilitySystem, FFPSAbilitySet_GrantedHandles& OutGrantedHandles,
+		UObject* SourceObject = nullptr) const;
 
 protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Abilities", meta = (TitleProperty = "Ability"))

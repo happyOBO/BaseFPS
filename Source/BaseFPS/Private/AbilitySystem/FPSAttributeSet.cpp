@@ -13,6 +13,7 @@ UFPSAttributeSet::UFPSAttributeSet()
 	InitHealth(100.0f);
 	InitMaxStamina(100.0f);
 	InitStamina(100.0f);
+	InitDamage(0.0f);
 }
 
 void UFPSAttributeSet::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -84,8 +85,19 @@ void UFPSAttributeSet::PostGameplayEffectExecute(const FGameplayEffectModCallbac
 {
 	Super::PostGameplayEffectExecute(Data);
 
+	// Damage is read and cleared first so the meta attribute never carries over to the next hit.
+	if (Data.EvaluatedData.Attribute == GetDamageAttribute())
+	{
+		const float DamageDone = GetDamage();
+		SetDamage(0.0f);
+
+		if (DamageDone > 0.0f)
+		{
+			SetHealth(FMath::Clamp(GetHealth() - DamageDone, 0.0f, GetMaxHealth()));
+		}
+	}
 	// Instant and periodic effects change the base value, which PreAttributeChange does not clamp.
-	if (Data.EvaluatedData.Attribute == GetHealthAttribute())
+	else if (Data.EvaluatedData.Attribute == GetHealthAttribute())
 	{
 		SetHealth(FMath::Clamp(GetHealth(), 0.0f, GetMaxHealth()));
 	}
