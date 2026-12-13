@@ -1,0 +1,59 @@
+# Visual Studio / Rider / VS Code
+.vs/
+.vscode/
+.idea/
+*.sln
+*.slnx
+*.suo
+*.opensdf
+*.sdf
+*.VC.db
+*.VC.opendb
+*.user
+*.xcodeproj
+*.xcworkspace
+
+# Compiled / build artifacts
+*.slo
+*.lo
+*.o
+*.obj
+*.pch
+*.gch
+*.dll
+*.dylib
+*.so
+*.lib
+*.a
+*.exe
+*.pdb
+*.ipa
+*.apk
+*.app
+*.ipa
+
+# Unreal generated folders
+Binaries/
+Build/
+DerivedDataCache/
+Intermediate/
+Saved/
+Plugins/**/Binaries/
+Plugins/**/Intermediate/
+
+# Keep Build/ configs if any are added later
+!Build/**/*.ico
+
+# Packaging / cooked content
+*.pak
+*.ucas
+*.utoc
+Content/StarterContent/
+.ue4dependencies
+
+# Misc
+*.tmp
+*.log
+.DS_Store
+Thumbs.db
+.mcp.json
