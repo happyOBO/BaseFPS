@@ -7,15 +7,18 @@
 #include "Animation/AnimInstance.h"
 #include "BaseFPS.h"
 #include "Camera/CameraComponent.h"
-#include "Character/FPSCharacterMovementComponent.h"
+#include "Character/FPSMoverComponent.h"
+#include "Character/FPSMoverInputs.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/CollisionProfile.h"
 #include "EnhancedInputComponent.h"
 #include "FPSGameplayTags.h"
+#include "GameFramework/Controller.h"
 #include "Input/FPSInputConfig.h"
 #include "InputAction.h"
 #include "InputActionValue.h"
+#include "MoverDataModelTypes.h"
 #include "Net/UnrealNetwork.h"
 #include "Player/FPSPlayerState.h"
 #include "Weapon/FPSWeapon.h"
@@ -26,6 +29,11 @@
 namespace FPSCharacterPrivate
 {
 	const FName HeadSocketName(TEXT("head"));
+
+	// ACharacter's subobject names, kept so BP_PlayerCharacter's overrides on the capsule and body mesh carry over.
+	const FName CapsuleComponentName(TEXT("CollisionCylinder"));
+	const FName MeshComponentName(TEXT("CharacterMesh0"));
+	const FName MeshCollisionProfileName(TEXT("CharacterMesh"));
 
 	/** Handles of the granted abilities whose spec carries InputTag. Collected first because activation can change the spec list. */
 	void GatherSpecHandlesWithInputTag(const UAbilitySystemComponent& AbilitySystem, const FGameplayTag& InputTag,
@@ -42,20 +50,49 @@ namespace FPSCharacterPrivate
 }
 
 AFPSCharacter::AFPSCharacter(const FObjectInitializer& ObjectInitializer)
-	: Super(ObjectInitializer.SetDefaultSubobjectClass<UFPSCharacterMovementComponent>(ACharacter::CharacterMovementComponentName))
+	: Super(ObjectInitializer)
 {
-	// Movement ticks on UCharacterMovementComponent; the actor itself has nothing to tick.
+	// Movement ticks on the Mover component's own tick functions; the actor itself has nothing to tick.
 	PrimaryActorTick.bCanEverTick = false;
 
-	// Half height matches the mannequin's -96 cm mesh offset set in BP_PlayerCharacter.
-	GetCapsuleComponent()->SetCapsuleSize(34.0f, 96.0f);
+	// Mover replicates movement through its Network Prediction backend; actor movement replication would fight it.
+	SetReplicatingMovement(false);
 
-	// The inherited body mesh is what other players see; it also casts the owner's shadow.
+	// Mover turns the body toward OrientationIntent (the view yaw, sent in ProduceInput). The controller must not also set it.
+	bUseControllerRotationYaw = false;
+
+	// Same setup as ACharacter's capsule. Half height matches the mannequin's -96 cm mesh offset set in BP_PlayerCharacter.
+	CapsuleComponent = CreateDefaultSubobject<UCapsuleComponent>(FPSCharacterPrivate::CapsuleComponentName);
+	CapsuleComponent->InitCapsuleSize(34.0f, 96.0f);
+	CapsuleComponent->SetCollisionProfileName(UCollisionProfile::Pawn_ProfileName);
+	CapsuleComponent->CanCharacterStepUpOn = ECB_No;
+	CapsuleComponent->SetShouldUpdatePhysicsVolume(true);
+	CapsuleComponent->SetCanEverAffectNavigation(false);
+	CapsuleComponent->bDynamicObstacle = true;
+	RootComponent = CapsuleComponent;
+
+	// Same setup as ACharacter's mesh. It is the first mesh under the capsule, so Mover picks it as the visual component to smooth.
+	Mesh = CreateDefaultSubobject<USkeletalMeshComponent>(FPSCharacterPrivate::MeshComponentName);
+	Mesh->SetupAttachment(CapsuleComponent);
+	Mesh->AlwaysLoadOnClient = true;
+	Mesh->AlwaysLoadOnServer = true;
+	Mesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPose;
+	Mesh->bCastDynamicShadow = true;
+	Mesh->bAffectDynamicIndirectLighting = true;
+	Mesh->PrimaryComponentTick.TickGroup = TG_PrePhysics;
+	Mesh->SetCollisionProfileName(FPSCharacterPrivate::MeshCollisionProfileName);
+	Mesh->SetGenerateOverlapEvents(false);
+	Mesh->SetCanEverAffectNavigation(false);
+
+	// The body mesh is what other players see; it also casts the owner's shadow.
 	// WorldSpaceRepresentation implies owner-no-see (PrimitiveComponent.h), so no separate SetOwnerNoSee.
-	GetMesh()->FirstPersonPrimitiveType = EFirstPersonPrimitiveType::WorldSpaceRepresentation;
+	Mesh->FirstPersonPrimitiveType = EFirstPersonPrimitiveType::WorldSpaceRepresentation;
+
+	// Moves the root (its updated component) and creates its Network Prediction backend in InitializeComponent.
+	MoverComponent = CreateDefaultSubobject<UFPSMoverComponent>(TEXT("MoverComponent"));
 
 	FirstPersonMesh = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("FirstPersonMesh"));
-	FirstPersonMesh->SetupAttachment(GetMesh());
+	FirstPersonMesh->SetupAttachment(Mesh);
 	FirstPersonMesh->SetOnlyOwnerSee(true);
 	FirstPersonMesh->FirstPersonPrimitiveType = EFirstPersonPrimitiveType::FirstPerson;
 	FirstPersonMesh->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
@@ -92,6 +129,7 @@ void AFPSCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 	if (IsValid(MoveAction))
 	{
 		EnhancedInput->BindAction(MoveAction, ETriggerEvent::Triggered, this, &ThisClass::Move);
+		EnhancedInput->BindAction(MoveAction, ETriggerEvent::Completed, this, &ThisClass::MoveCompleted);
 	}
 
 	const UInputAction* LookAction = InputConfig->FindNativeInputActionForTag(FPSGameplayTags::Input_Look);
@@ -103,8 +141,27 @@ void AFPSCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 	const UInputAction* JumpAction = InputConfig->FindNativeInputActionForTag(FPSGameplayTags::Input_Jump);
 	if (IsValid(JumpAction))
 	{
-		EnhancedInput->BindAction(JumpAction, ETriggerEvent::Started, this, &ACharacter::Jump);
-		EnhancedInput->BindAction(JumpAction, ETriggerEvent::Completed, this, &ACharacter::StopJumping);
+		EnhancedInput->BindAction(JumpAction, ETriggerEvent::Started, this, &ThisClass::JumpPressed);
+		EnhancedInput->BindAction(JumpAction, ETriggerEvent::Completed, this, &ThisClass::JumpReleased);
+	}
+
+	const UInputAction* WalkAction = InputConfig->FindNativeInputActionForTag(FPSGameplayTags::Input_Walk);
+	if (IsValid(WalkAction))
+	{
+		EnhancedInput->BindAction(WalkAction, ETriggerEvent::Started, this, &ThisClass::ToggleWalk);
+	}
+
+	const UInputAction* CrouchAction = InputConfig->FindNativeInputActionForTag(FPSGameplayTags::Input_Crouch);
+	if (IsValid(CrouchAction))
+	{
+		EnhancedInput->BindAction(CrouchAction, ETriggerEvent::Started, this, &ThisClass::ToggleCrouch);
+	}
+
+	const UInputAction* CrouchHoldAction = InputConfig->FindNativeInputActionForTag(FPSGameplayTags::Input_CrouchHold);
+	if (IsValid(CrouchHoldAction))
+	{
+		EnhancedInput->BindAction(CrouchHoldAction, ETriggerEvent::Started, this, &ThisClass::CrouchHoldPressed);
+		EnhancedInput->BindAction(CrouchHoldAction, ETriggerEvent::Completed, this, &ThisClass::CrouchHoldReleased);
 	}
 
 	for (const FFPSInputAction& Action : InputConfig->GetAbilityInputActions())
@@ -181,6 +238,12 @@ void AFPSCharacter::UnPossessed()
 {
 	// Before Super: APawn::UnPossessed clears PlayerState, and a destroyed pawn is unpossessed before EndPlay.
 	UninitAbilitySystem();
+
+	// Input bound to the old controller may not have completed. A later possession must not send it.
+	CachedMoveInput = FVector2D::ZeroVector;
+	bIsJumpPressed = false;
+	bIsJumpJustPressed = false;
+	bCrouchHeld = false;
 
 	Super::UnPossessed();
 }
@@ -373,13 +436,60 @@ void AFPSCharacter::OnRep_Weapon()
 	AttachWeapon();
 }
 
+void AFPSCharacter::ProduceInput_Implementation(int32 SimTimeMs, FMoverInputCmdContext& InputCmdResult)
+{
+	// Runs before each simulation tick for the locally controlled pawn, and on the server for an unpossessed one.
+	// It is not run again when the client resimulates: the cmd built here is what gets replayed.
+	// Network Prediction ticks before any actor (UnifiedWorldPreActorTick), so the cached input and the control rotation read
+	// here are the previous frame's.
+	FCharacterDefaultInputs& CharacterInputs = InputCmdResult.InputCollection.FindOrAddMutableDataByType<FCharacterDefaultInputs>();
+	FFPSMoverInputs& FPSInputs = InputCmdResult.InputCollection.FindOrAddMutableDataByType<FFPSMoverInputs>();
+
+	// No controller (the server simulating an unpossessed pawn): stand still.
+	if (!IsValid(Controller))
+	{
+		CharacterInputs = FCharacterDefaultInputs();
+		FPSInputs = FFPSMoverInputs();
+		return;
+	}
+
+	const FRotator ControlRotation = Controller->GetControlRotation();
+	const FRotator ViewYaw(0.0f, ControlRotation.Yaw, 0.0f);
+
+	// Move intent on the ground plane, in world space: forward and right follow the view yaw.
+	const FVector LocalMoveIntent(CachedMoveInput.Y, CachedMoveInput.X, 0.0f);
+	CharacterInputs.SetMoveInput(EMoveInputType::DirectionalIntent, ViewYaw.RotateVector(LocalMoveIntent));
+
+	// First person: the body always faces where the camera looks, moving or not.
+	CharacterInputs.OrientationIntent = ViewYaw.Vector();
+	CharacterInputs.ControlRotation = ControlRotation;
+	CharacterInputs.SuggestedMovementMode = NAME_None;
+	CharacterInputs.bUsingMovementBase = false;
+	CharacterInputs.MovementBase = nullptr;
+	CharacterInputs.MovementBaseBoneName = NAME_None;
+	CharacterInputs.bIsJumpPressed = bIsJumpPressed;
+	CharacterInputs.bIsJumpJustPressed = bIsJumpJustPressed;
+
+	FPSInputs.bWantsToWalk = bWalkToggled;
+	FPSInputs.bWantsToCrouch = bCrouchToggled || bCrouchHeld;
+
+	// The sprint ability owns State.Sprinting while active, predicted on this client. Movement follows the tag, so the
+	// ability never touches the movement component.
+	const UAbilitySystemComponent* AbilitySystem = GetAbilitySystemComponent();
+	FPSInputs.bWantsToSprint = IsValid(AbilitySystem) && AbilitySystem->HasMatchingGameplayTag(FPSGameplayTags::State_Sprinting);
+
+	// A press goes out with one simulation tick. Held states carry over, since the game may tick slower than the simulation.
+	bIsJumpJustPressed = false;
+}
+
 void AFPSCharacter::Move(const FInputActionValue& Value)
 {
-	const FVector2D MoveInput = Value.Get<FVector2D>();
+	CachedMoveInput = Value.Get<FVector2D>();
+}
 
-	// The actor yaw follows the control rotation (bUseControllerRotationYaw), so actor axes are the view axes on the ground plane.
-	AddMovementInput(GetActorForwardVector(), MoveInput.Y);
-	AddMovementInput(GetActorRightVector(), MoveInput.X);
+void AFPSCharacter::MoveCompleted()
+{
+	CachedMoveInput = FVector2D::ZeroVector;
 }
 
 void AFPSCharacter::Look(const FInputActionValue& Value)
@@ -388,6 +498,39 @@ void AFPSCharacter::Look(const FInputActionValue& Value)
 
 	AddControllerYawInput(LookInput.X);
 	AddControllerPitchInput(LookInput.Y);
+}
+
+void AFPSCharacter::JumpPressed()
+{
+	// Only a fresh press jumps; key repeat while held does not.
+	bIsJumpJustPressed = !bIsJumpPressed;
+	bIsJumpPressed = true;
+}
+
+void AFPSCharacter::JumpReleased()
+{
+	// bIsJumpJustPressed stays set until ProduceInput sends it, so a tap shorter than one simulation tick still jumps.
+	bIsJumpPressed = false;
+}
+
+void AFPSCharacter::ToggleWalk()
+{
+	bWalkToggled = !bWalkToggled;
+}
+
+void AFPSCharacter::ToggleCrouch()
+{
+	bCrouchToggled = !bCrouchToggled;
+}
+
+void AFPSCharacter::CrouchHoldPressed()
+{
+	bCrouchHeld = true;
+}
+
+void AFPSCharacter::CrouchHoldReleased()
+{
+	bCrouchHeld = false;
 }
 
 void AFPSCharacter::Input_AbilityInputTagPressed(FGameplayTag InputTag)

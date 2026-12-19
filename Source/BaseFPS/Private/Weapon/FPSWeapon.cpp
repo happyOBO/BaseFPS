@@ -47,6 +47,22 @@ void AFPSWeapon::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifeti
 	DOREPLIFETIME_CONDITION(ThisClass, ReserveAmmo, COND_OwnerOnly);
 }
 
+void AFPSWeapon::OnRep_Owner()
+{
+	Super::OnRep_Owner();
+
+	// The scene proxy copies the owner chain once, so a new owner only takes effect after the render state is rebuilt.
+	if (IsValid(FirstPersonMesh))
+	{
+		FirstPersonMesh->MarkRenderStateDirty();
+	}
+
+	if (IsValid(WorldMesh))
+	{
+		WorldMesh->MarkRenderStateDirty();
+	}
+}
+
 void AFPSWeapon::InitializeWeapon(const UFPSWeaponData* InWeaponData)
 {
 	if (!HasAuthority())

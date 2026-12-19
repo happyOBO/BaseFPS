@@ -10,6 +10,9 @@ namespace FPSGameplayTags
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Input_Sprint, "Input.Sprint", "Sprint input. Presses and releases abilities granted with this input tag.");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Input_Fire, "Input.Fire", "Fire input. Presses abilities granted with this tag, and re-activates those that ask for it while held.");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Input_Reload, "Input.Reload", "Reload input. Presses abilities granted with this input tag.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Input_Walk, "Input.Walk", "Walk toggle input. Bound natively by AFPSCharacter.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Input_Crouch, "Input.Crouch", "Crouch toggle input. Bound natively by AFPSCharacter.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Input_CrouchHold, "Input.CrouchHold", "Crouch while held. Bound natively by AFPSCharacter.");
 
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(State_Sprinting, "State.Sprinting", "Owned while the sprint ability is active. Stamina regeneration is off while it is present.");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(State_Reloading, "State.Reloading", "Owned while a weapon reload ability is active. Blocks weapon fire.");

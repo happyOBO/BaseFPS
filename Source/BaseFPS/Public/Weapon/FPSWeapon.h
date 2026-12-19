@@ -25,6 +25,13 @@ public:
 
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
+	/**
+	 * Rebuilds both meshes' render state when the owner arrives on a client. The owner-only and owner-no-see checks use the
+	 * owner chain captured when the render state was created; a weapon that arrives before its character would keep the empty
+	 * chain, and the engine does not refresh WorldSpaceRepresentation primitives on owner changes (MarkOwnerRelevantComponentsDirty).
+	 */
+	virtual void OnRep_Owner() override;
+
 	/** Server only. Sets the definition and fills the magazine and the reserve from it. Called once right after spawning. */
 	void InitializeWeapon(const UFPSWeaponData* InWeaponData);
 

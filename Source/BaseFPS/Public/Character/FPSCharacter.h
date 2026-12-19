@@ -5,27 +5,31 @@
 #include "CoreMinimal.h"
 #include "AbilitySystem/FPSAbilitySet.h"
 #include "AbilitySystemInterface.h"
-#include "GameFramework/Character.h"
+#include "GameFramework/Pawn.h"
 #include "GameplayTagContainer.h"
+#include "MoverInputCmdContext.h"
 
 #include "FPSCharacter.generated.h"
 
 class AFPSWeapon;
 class UAbilitySystemComponent;
 class UCameraComponent;
+class UCapsuleComponent;
 class UFPSInputConfig;
+class UFPSMoverComponent;
 class UFPSWeaponData;
 class UInputComponent;
 class USkeletalMeshComponent;
 struct FInputActionValue;
 
 /**
- * BaseFPS character base. Movement replication comes from ACharacter / UCharacterMovementComponent.
- * The inherited Mesh is the full body other players see; FirstPersonMesh is drawn only for the owner.
+ * BaseFPS character base. Movement and its replication come from UFPSMoverComponent (Mover, Network Prediction backend):
+ * this pawn turns input into Mover input cmds in ProduceInput, and Mover simulates them on the owner and the server.
+ * Mesh is the full body other players see; FirstPersonMesh is drawn only for the owner.
  * The player's AbilitySystemComponent lives on AFPSPlayerState; this pawn registers itself as its avatar.
  */
 UCLASS()
-class BASEFPS_API AFPSCharacter : public ACharacter, public IAbilitySystemInterface
+class BASEFPS_API AFPSCharacter : public APawn, public IAbilitySystemInterface, public IMoverInputProducerInterface
 {
 	GENERATED_BODY()
 
@@ -42,6 +46,12 @@ public:
 	//~ IAbilitySystemInterface
 	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
 
+	//~ IMoverInputProducerInterface
+	virtual void ProduceInput_Implementation(int32 SimTimeMs, FMoverInputCmdContext& InputCmdResult) override;
+
+	UCapsuleComponent* GetCapsuleComponent() const { return CapsuleComponent; }
+	USkeletalMeshComponent* GetMesh() const { return Mesh; }
+	UFPSMoverComponent* GetMoverComponent() const { return MoverComponent; }
 	USkeletalMeshComponent* GetFirstPersonMesh() const { return FirstPersonMesh; }
 	UCameraComponent* GetFirstPersonCamera() const { return FirstPersonCamera; }
 	AFPSWeapon* GetWeapon() const { return Weapon; }
@@ -53,8 +63,16 @@ protected:
 	/** Takes back this pawn's grants and detaches it from the ASC it was initialized with. */
 	void UninitAbilitySystem();
 
+	/** Input handlers only cache state; ProduceInput sends it with the next simulation tick. */
 	void Move(const FInputActionValue& Value);
+	void MoveCompleted();
 	void Look(const FInputActionValue& Value);
+	void JumpPressed();
+	void JumpReleased();
+	void ToggleWalk();
+	void ToggleCrouch();
+	void CrouchHoldPressed();
+	void CrouchHoldReleased();
 
 	/** Presses the granted abilities whose spec carries InputTag: forwards the press if active, activates otherwise. */
 	void Input_AbilityInputTagPressed(FGameplayTag InputTag);
@@ -78,6 +96,17 @@ protected:
 	void OnRep_Weapon();
 
 protected:
+	/** Root and Mover's updated component. The default movement set assumes a capsule. */
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<UCapsuleComponent> CapsuleComponent = nullptr;
+
+	/** Full body other players see. Also Mover's primary visual component, which it offsets to smooth corrections. */
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<USkeletalMeshComponent> Mesh = nullptr;
+
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<UFPSMoverComponent> MoverComponent = nullptr;
+
 	/** Owner-only first person mesh. Copies the body pose through its anim instance. Mesh and anim class are set in BP. */
 	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<USkeletalMeshComponent> FirstPersonMesh = nullptr;
@@ -117,4 +146,24 @@ protected:
 	/** What the weapon's ability set granted to the current ASC, with the weapon as source object. Server only. */
 	UPROPERTY(Transient)
 	FFPSAbilitySet_GrantedHandles WeaponAbilityHandles;
+
+	/** Move action value: X is right, Y is forward. Held until the action completes. */
+	UPROPERTY(Transient)
+	FVector2D CachedMoveInput = FVector2D::ZeroVector;
+
+	UPROPERTY(Transient)
+	bool bIsJumpPressed = false;
+
+	/** Set on press, cleared once ProduceInput has sent it, so each press reaches exactly one simulation tick. */
+	UPROPERTY(Transient)
+	bool bIsJumpJustPressed = false;
+
+	UPROPERTY(Transient)
+	bool bWalkToggled = false;
+
+	UPROPERTY(Transient)
+	bool bCrouchToggled = false;
+
+	UPROPERTY(Transient)
+	bool bCrouchHeld = false;
 };

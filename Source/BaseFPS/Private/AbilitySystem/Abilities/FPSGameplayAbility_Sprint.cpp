@@ -6,7 +6,6 @@
 #include "AbilitySystem/FPSAttributeSet.h"
 #include "AbilitySystemComponent.h"
 #include "BaseFPS.h"
-#include "Character/FPSCharacterMovementComponent.h"
 #include "FPSGameplayTags.h"
 #include "GameplayEffect.h"
 
@@ -46,8 +45,6 @@ void UFPSGameplayAbility_Sprint::ActivateAbility(const FGameplayAbilitySpecHandl
 	const FGameplayEffectSpecHandle SpecHandle = MakeOutgoingGameplayEffectSpec(Handle, ActorInfo, ActivationInfo, SprintEffectClass, GetAbilityLevel(Handle, ActorInfo));
 	SprintEffectHandle = ApplyGameplayEffectSpecToOwner(Handle, ActorInfo, ActivationInfo, SpecHandle);
 
-	SetWantsToSprint(ActorInfo, true);
-
 	// Broadcasts once right away with the current value, then whenever Stamina crosses 0.
 	UAbilityTask_WaitAttributeChangeThreshold* WaitStamina = UAbilityTask_WaitAttributeChangeThreshold::WaitForAttributeChangeThreshold(
 		this, UFPSAttributeSet::GetStaminaAttribute(), EWaitAttributeChangeComparison::LessThanOrEqualTo, 0.0f, false);
@@ -68,8 +65,7 @@ void UFPSGameplayAbility_Sprint::EndAbility(const FGameplayAbilitySpecHandle Han
 	const FGameplayAbilityActivationInfo ActivationInfo, bool bReplicateEndAbility, bool bWasCancelled)
 {
 	// Input release and stamina-out can both end the ability; everything below is safe to run twice.
-	SetWantsToSprint(ActorInfo, false);
-
+	// Removing State.Sprinting (Super) is what stops the sprint speed.
 	if (SprintEffectHandle.IsValid())
 	{
 		UAbilitySystemComponent* AbilitySystem = GetAbilitySystemComponentFromActorInfo();
@@ -82,28 +78,6 @@ void UFPSGameplayAbility_Sprint::EndAbility(const FGameplayAbilitySpecHandle Han
 	}
 
 	Super::EndAbility(Handle, ActorInfo, ActivationInfo, bReplicateEndAbility, bWasCancelled);
-}
-
-void UFPSGameplayAbility_Sprint::SetWantsToSprint(const FGameplayAbilityActorInfo* ActorInfo, bool bInWantsToSprint) const
-{
-	if (ActorInfo == nullptr)
-	{
-		return;
-	}
-
-	// The server learns a remote client's request from its saved moves (UFPSCharacterMovementComponent::UpdateFromCompressedFlags).
-	if (!ActorInfo->IsLocallyControlled())
-	{
-		return;
-	}
-
-	UFPSCharacterMovementComponent* Movement = Cast<UFPSCharacterMovementComponent>(ActorInfo->MovementComponent.Get());
-	if (!IsValid(Movement))
-	{
-		return;
-	}
-
-	Movement->SetWantsToSprint(bInWantsToSprint);
 }
 
 void UFPSGameplayAbility_Sprint::OnStaminaThresholdChanged(bool bMatchesComparison, float CurrentValue)

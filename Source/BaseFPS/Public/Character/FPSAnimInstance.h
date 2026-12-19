@@ -7,13 +7,15 @@
 
 #include "FPSAnimInstance.generated.h"
 
-class ACharacter;
+class APawn;
+class UCharacterMoverComponent;
 
 /**
  * Parent class of the character body AnimBP (ABP_FPSCharacter) and the weapon layer AnimBPs (ABP_WeaponLayers_*).
  * NativeUpdateAnimation copies the owner's state on the game thread; NativeThreadSafeUpdateAnimation derives the values the
- * anim graph reads on a worker thread. Simulated proxies work the same way: velocity and view pitch come from movement
- * replication, and State.Sprinting from the replicated activation-owned tags of the sprint ability.
+ * anim graph reads on a worker thread. Simulated proxies work the same way: velocity and falling come from the Mover
+ * component's replicated state, view pitch from the pawn's replicated view, and State.Sprinting from the replicated
+ * activation-owned tags of the sprint ability.
  */
 UCLASS()
 class BASEFPS_API UFPSAnimInstance : public UAnimInstance
@@ -32,7 +34,11 @@ protected:
 
 	/** The pawn owning the mesh. Null in the AnimBP editor preview, where every value keeps its default. */
 	UPROPERTY(Transient)
-	TObjectPtr<ACharacter> OwningCharacter = nullptr;
+	TObjectPtr<APawn> OwningPawn = nullptr;
+
+	/** The owner's Mover component. Null on pawns that move without Mover. */
+	UPROPERTY(Transient)
+	TObjectPtr<UCharacterMoverComponent> MoverComponent = nullptr;
 
 	/** Game thread copy of the owner's velocity. */
 	UPROPERTY(Transient)

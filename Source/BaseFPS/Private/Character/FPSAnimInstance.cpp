@@ -4,9 +4,9 @@
 
 #include "AbilitySystemComponent.h"
 #include "AbilitySystemGlobals.h"
+#include "DefaultMovementSet/CharacterMoverComponent.h"
 #include "FPSGameplayTags.h"
-#include "GameFramework/Character.h"
-#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/Pawn.h"
 #include "KismetAnimationLibrary.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(FPSAnimInstance)
@@ -15,8 +15,9 @@ void UFPSAnimInstance::NativeInitializeAnimation()
 {
 	Super::NativeInitializeAnimation();
 
-	// Linked layer instances run on the same mesh, so they find the same character.
-	OwningCharacter = Cast<ACharacter>(TryGetPawnOwner());
+	// Linked layer instances run on the same mesh, so they find the same pawn.
+	OwningPawn = TryGetPawnOwner();
+	MoverComponent = IsValid(OwningPawn) ? OwningPawn->FindComponentByClass<UCharacterMoverComponent>() : nullptr;
 }
 
 void UFPSAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
@@ -24,23 +25,24 @@ void UFPSAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	Super::NativeUpdateAnimation(DeltaSeconds);
 
 	// Game thread: the only place this class reads other objects.
-	if (!IsValid(OwningCharacter))
+	if (!IsValid(OwningPawn))
 	{
 		return;
 	}
 
-	Velocity = OwningCharacter->GetVelocity();
-	ActorRotation = OwningCharacter->GetActorRotation();
+	// The cached Mover component skips APawn::GetVelocity's per-call component search. It holds the velocity on every role.
+	Velocity = IsValid(MoverComponent) ? MoverComponent->GetVelocity() : OwningPawn->GetVelocity();
+	ActorRotation = OwningPawn->GetActorRotation();
 
 	// Owner and server: the controller's view. Simulated proxies have no controller and get the replicated view pitch.
-	AimRotation = OwningCharacter->GetBaseAimRotation();
+	AimRotation = OwningPawn->GetBaseAimRotation();
 
-	const UCharacterMovementComponent* Movement = OwningCharacter->GetCharacterMovement();
-	bIsFalling = IsValid(Movement) && Movement->IsFalling();
+	// Mover keeps this state as gameplay tags in its sync state, so it also holds on simulated proxies.
+	bIsFalling = IsValid(MoverComponent) && MoverComponent->IsFalling();
 
 	// State.Sprinting is an activation-owned tag of the sprint ability. ReplicateActivationOwnedTags (on by default) sends it
 	// to every client, so other players' characters sprint too. The ASC lives on the PlayerState and may arrive later.
-	const UAbilitySystemComponent* AbilitySystem = UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(OwningCharacter);
+	const UAbilitySystemComponent* AbilitySystem = UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(OwningPawn);
 	bIsSprinting = IsValid(AbilitySystem) && AbilitySystem->HasMatchingGameplayTag(FPSGameplayTags::State_Sprinting);
 }
 

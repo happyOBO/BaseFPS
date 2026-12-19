@@ -12,7 +12,8 @@ class UGameplayEffect;
 
 /**
  * Hold-to-sprint. Local predicted: the owning client starts at once and the server confirms.
- * Speed comes from UFPSCharacterMovementComponent, which sends the sprint request with every move.
+ * Movement follows the activation-owned State.Sprinting tag: AFPSCharacter::ProduceInput sends it with every Mover input cmd,
+ * and UFPSMoverComponent applies the sprint speed (on the server only while its own copy of this ability is active).
  * The start cost is CostGameplayEffectClass; the drain is SprintEffectClass, applied while active.
  * Ends on input release or when Stamina reaches 0.
  */
@@ -32,9 +33,6 @@ public:
 		const FGameplayAbilityActivationInfo ActivationInfo, bool bReplicateEndAbility, bool bWasCancelled) override;
 
 protected:
-	/** Only the locally controlled side sets the movement flag; the server reads it from the client's moves. */
-	void SetWantsToSprint(const FGameplayAbilityActorInfo* ActorInfo, bool bInWantsToSprint) const;
-
 	UFUNCTION()
 	void OnStaminaThresholdChanged(bool bMatchesComparison, float CurrentValue);
 
