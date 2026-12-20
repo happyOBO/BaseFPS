@@ -7,9 +7,12 @@
 #include "Animation/AnimSequence.h"
 #include "BaseFPS.h"
 #include "Character/FPSCharacter.h"
+#include "CollisionQueryParams.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "DefaultMovementSet/CharacterMoverComponent.h"
 #include "DefaultMovementSet/Settings/CommonLegacyMovementSettings.h"
+#include "Engine/HitResult.h"
+#include "Engine/World.h"
 #include "FPSGameplayTags.h"
 #include "GameFramework/Pawn.h"
 #include "KismetAnimationLibrary.h"
@@ -118,12 +121,15 @@ void UFPSAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		return;
 	}
 
+	// Linked layer instances run on the same mesh as the body instance, which the mesh names as its anim instance.
+	const USkeletalMeshComponent* MeshComponent = GetSkelMeshComponent();
+	bIsLinkedLayerInstance = IsValid(MeshComponent) && MeshComponent->GetAnimInstance() != this;
+
 	// The cached Mover component skips APawn::GetVelocity's per-call component search. It holds the velocity on every role.
 	Velocity = IsValid(MoverComponent) ? MoverComponent->GetVelocity() : OwningPawn->GetVelocity();
 	ActorRotation = OwningPawn->GetActorRotation();
 
 	// The capsule's axis in mesh space, where the root has to turn about to keep the feet planted while the capsule turns.
-	const USkeletalMeshComponent* MeshComponent = GetSkelMeshComponent();
 	if (IsValid(MeshComponent))
 	{
 		const FVector PivotInMesh = MeshComponent->GetComponentTransform().InverseTransformPosition(OwningPawn->GetActorLocation());
@@ -150,23 +156,29 @@ void UFPSAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		IsValid(MoverComponent) ? MoverComponent->FindSharedSettings<UCommonLegacyMovementSettings>() : nullptr;
 	GaitSpeed = IsValid(MovementSettings) ? MovementSettings->MaxSpeed : 0.0f;
 
-	// The held weapon picks the start and stop clips. Copy them only when the weapon changes, so the worker thread reads
-	// this instance's own copy.
-	const AFPSCharacter* Character = Cast<AFPSCharacter>(OwningPawn);
-	const AFPSWeapon* Weapon = IsValid(Character) ? Character->GetWeapon() : nullptr;
-	const UFPSWeaponData* WeaponData = IsValid(Weapon) ? Weapon->GetWeaponData() : nullptr;
-	if (WeaponData != LocomotionAnimsSource)
+	// The held weapon picks the start, stop and turn clips. Only the body graph plays them. Copy them only when the weapon
+	// changes, so the worker thread reads this instance's own copy.
+	if (!bIsLinkedLayerInstance)
 	{
-		LocomotionAnimsSource = WeaponData;
-		LocomotionAnims = IsValid(WeaponData) ? WeaponData->GetLocomotionAnims() : FFPSLocomotionAnims();
+		const AFPSCharacter* Character = Cast<AFPSCharacter>(OwningPawn);
+		const AFPSWeapon* Weapon = IsValid(Character) ? Character->GetWeapon() : nullptr;
+		const UFPSWeaponData* WeaponData = IsValid(Weapon) ? Weapon->GetWeaponData() : nullptr;
+		if (WeaponData != LocomotionAnimsSource)
+		{
+			LocomotionAnimsSource = WeaponData;
+			LocomotionAnims = IsValid(WeaponData) ? WeaponData->GetLocomotionAnims() : FFPSLocomotionAnims();
 
-		// Turn clips are picked every frame the feet are far enough behind, so drop unusable ones here, once.
-		FFPSTurnInPlaceAnims& TurnAnims = LocomotionAnims.TurnInPlace;
-		ValidateTurnClip(TurnAnims.Left90, TurnAnims);
-		ValidateTurnClip(TurnAnims.Right90, TurnAnims);
-		ValidateTurnClip(TurnAnims.Left180, TurnAnims);
-		ValidateTurnClip(TurnAnims.Right180, TurnAnims);
+			// Turn clips are picked every frame the feet are far enough behind, so drop unusable ones here, once.
+			FFPSTurnInPlaceAnims& TurnAnims = LocomotionAnims.TurnInPlace;
+			ValidateTurnClip(TurnAnims.Left90, TurnAnims);
+			ValidateTurnClip(TurnAnims.Right90, TurnAnims);
+			ValidateTurnClip(TurnAnims.Left180, TurnAnims);
+			ValidateTurnClip(TurnAnims.Right180, TurnAnims);
+		}
 	}
+
+	// After bIsFalling: the feet are traced only on the ground.
+	UpdateFootIKTargets();
 }
 
 void UFPSAnimInstance::NativeThreadSafeUpdateAnimation(float DeltaSeconds)
@@ -186,6 +198,12 @@ void UFPSAnimInstance::NativeThreadSafeUpdateAnimation(float DeltaSeconds)
 	// Replicated view pitch arrives as 0..360; the aim offset wants -90..90.
 	AimPitch = FRotator::NormalizeAxis(AimRotation.Pitch);
 
+	// Layer graphs read only the values above. The phase machine, the turn in place and foot IK drive the body graph alone.
+	if (bIsLinkedLayerInstance)
+	{
+		return;
+	}
+
 	UpdateLocomotionPhase(DeltaSeconds);
 
 	// After the phase: whether the feet may stay behind depends on it.
@@ -194,6 +212,8 @@ void UFPSAnimInstance::NativeThreadSafeUpdateAnimation(float DeltaSeconds)
 
 	// Rotate Root Bone turns the root about the mesh origin. Moving the root by this turns it about the capsule's axis instead.
 	RootYawOffsetTranslation = RootYawPivot - FRotator(0.0, RootYawOffset, 0.0).RotateVector(RootYawPivot);
+
+	UpdateFootIK(DeltaSeconds);
 }
 
 void UFPSAnimInstance::UpdateLocomotionPhase(float DeltaSeconds)
@@ -495,4 +515,102 @@ void UFPSAnimInstance::EndTurnInPlace()
 {
 	bIsTurningInPlace = false;
 	bIsTurnRecovering = false;
+}
+
+void UFPSAnimInstance::UpdateFootIKTargets()
+{
+	LeftFootTargetOffset = FVector::ZeroVector;
+	RightFootTargetOffset = FVector::ZeroVector;
+	LeftFootTargetRotation = FRotator::ZeroRotator;
+	RightFootTargetRotation = FRotator::ZeroRotator;
+	PelvisTargetOffset = FVector::ZeroVector;
+
+	// Only the body graph applies foot IK. A dedicated server draws nothing, and in the air the feet hang free. The offsets
+	// ease back to zero from the cleared targets.
+	if (bIsLinkedLayerInstance || bIsFalling)
+	{
+		return;
+	}
+	if (!IsValid(OwningPawn))
+	{
+		return;
+	}
+	if (OwningPawn->IsNetMode(NM_DedicatedServer))
+	{
+		return;
+	}
+
+	const USkeletalMeshComponent* MeshComponent = GetSkelMeshComponent();
+	if (!IsValid(MeshComponent))
+	{
+		return;
+	}
+
+	const FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(FPSFootIK), false, OwningPawn);
+	float LeftGroundHeight = 0.0f;
+	float RightGroundHeight = 0.0f;
+	TraceFootGround(LeftFootBone, QueryParams, LeftGroundHeight, LeftFootTargetOffset, LeftFootTargetRotation);
+	TraceFootGround(RightFootBone, QueryParams, RightGroundHeight, RightFootTargetOffset, RightFootTargetRotation);
+
+	// The pelvis drops to the lower foot's ground so both legs reach theirs. It never rises: a foot on higher ground bends its knee.
+	const float PelvisDrop = FMath::Clamp(FMath::Min(LeftGroundHeight, RightGroundHeight), -MaxPelvisDrop, 0.0f);
+	const FTransform& MeshTransform = MeshComponent->GetComponentTransform();
+	PelvisTargetOffset = MeshTransform.InverseTransformVector(MeshTransform.GetUnitAxis(EAxis::Z) * PelvisDrop);
+}
+
+void UFPSAnimInstance::TraceFootGround(FName FootBone, const FCollisionQueryParams& QueryParams, float& OutGroundHeight,
+	FVector& OutTargetOffset, FRotator& OutTargetRotation) const
+{
+	OutGroundHeight = 0.0f;
+	OutTargetOffset = FVector::ZeroVector;
+	OutTargetRotation = FRotator::ZeroRotator;
+
+	const USkeletalMeshComponent* MeshComponent = GetSkelMeshComponent();
+	if (!IsValid(MeshComponent))
+	{
+		return;
+	}
+	const UWorld* World = GetWorld();
+	if (!IsValid(World))
+	{
+		return;
+	}
+
+	// Last frame's foot, flattened onto the plane through the mesh origin. Only where the foot stands is used, not how high,
+	// so the IK applied last frame does not feed back into the trace.
+	const FTransform& MeshTransform = MeshComponent->GetComponentTransform();
+	const FVector MeshUp = MeshTransform.GetUnitAxis(EAxis::Z);
+	const FVector FootLocation = MeshComponent->GetSocketLocation(FootBone);
+	const FVector FootOnPlane = FootLocation - MeshUp * FVector::DotProduct(FootLocation - MeshTransform.GetLocation(), MeshUp);
+
+	FHitResult Hit;
+	const FVector TraceStart = FootOnPlane + MeshUp * FootTraceUpDistance;
+	const FVector TraceEnd = FootOnPlane - MeshUp * FootTraceDownDistance;
+	if (!World->LineTraceSingleByChannel(Hit, TraceStart, TraceEnd, FootTraceChannel, QueryParams))
+	{
+		return;
+	}
+
+	// IK foot bones hang off the root, not the pelvis, so the foot moves by the full ground height whatever the pelvis does.
+	OutGroundHeight = static_cast<float>(FVector::DotProduct(Hit.ImpactPoint - FootOnPlane, MeshUp));
+	OutTargetOffset = MeshTransform.InverseTransformVector(MeshUp * OutGroundHeight);
+
+	// Tilt the foot onto the slope, up to MaxFootSlopeAngle.
+	const FVector NormalInMesh = MeshTransform.InverseTransformVectorNoScale(Hit.ImpactNormal);
+	FQuat SlopeRotation = FQuat::FindBetweenNormals(FVector::UpVector, NormalInMesh);
+	const float MaxSlopeRadians = FMath::DegreesToRadians(MaxFootSlopeAngle);
+	if (SlopeRotation.GetAngle() > MaxSlopeRadians)
+	{
+		SlopeRotation = FQuat(SlopeRotation.GetRotationAxis(), MaxSlopeRadians);
+	}
+	OutTargetRotation = SlopeRotation.Rotator();
+}
+
+void UFPSAnimInstance::UpdateFootIK(float DeltaSeconds)
+{
+	LeftFootOffset = FMath::VInterpTo(LeftFootOffset, LeftFootTargetOffset, DeltaSeconds, FootIKInterpSpeed);
+	RightFootOffset = FMath::VInterpTo(RightFootOffset, RightFootTargetOffset, DeltaSeconds, FootIKInterpSpeed);
+	LeftFootRotation = FMath::RInterpTo(LeftFootRotation, LeftFootTargetRotation, DeltaSeconds, FootIKInterpSpeed);
+	RightFootRotation = FMath::RInterpTo(RightFootRotation, RightFootTargetRotation, DeltaSeconds, FootIKInterpSpeed);
+	PelvisOffset = FMath::VInterpTo(PelvisOffset, PelvisTargetOffset, DeltaSeconds, PelvisIKInterpSpeed);
 }

@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "Animation/AnimInstance.h"
 #include "Character/FPSCharacterTypes.h"
+#include "Engine/EngineTypes.h"
 #include "Kismet/KismetMathLibrary.h"
 
 #include "FPSAnimInstance.generated.h"
@@ -13,6 +14,7 @@ class APawn;
 class UAnimSequence;
 class UCharacterMoverComponent;
 class UFPSWeaponData;
+struct FCollisionQueryParams;
 
 /** Where ground locomotion is between standing and cycling. The body AnimBP's Starting and Stopping states follow it. */
 UENUM()
@@ -34,6 +36,8 @@ enum class EFPSLocomotionPhase : uint8
  * the stop clip the distance left until the character stops. The move input comes from Mover's replicated sync state.
  * Standing still, the root yaw offset keeps the feet planted while the capsule turns with the view, and turn in place clips
  * step the feet around once they fall too far behind. Only the lower body turns; the upper body keeps facing the view.
+ * On the ground, each foot is traced against the world and its IK bone moved onto the ground under it; the pelvis drops to
+ * the lower foot so both legs reach. Linked layer instances skip the phase machine, the turn in place and foot IK.
  */
 UCLASS()
 class BASEFPS_API UFPSAnimInstance : public UAnimInstance
@@ -76,6 +80,20 @@ protected:
 	void EnterTurnInPlace();
 
 	void EndTurnInPlace();
+
+	/** Game thread: traces the ground under both feet, or clears the foot IK targets where foot IK does not apply. */
+	void UpdateFootIKTargets();
+
+	/**
+	 * Game thread: traces the ground under one foot. OutGroundHeight is how far the ground lies above the mesh origin's plane
+	 * there, negative below it. The target offset and rotation are in component space, for the foot's IK bone. All three stay
+	 * zero when the trace hits nothing.
+	 */
+	void TraceFootGround(FName FootBone, const FCollisionQueryParams& QueryParams, float& OutGroundHeight, FVector& OutTargetOffset,
+		FRotator& OutTargetRotation) const;
+
+	/** Worker thread: eases the foot and pelvis offsets toward the traced targets. */
+	void UpdateFootIK(float DeltaSeconds);
 
 	/** Below this horizontal speed the character counts as standing still. */
 	UPROPERTY(EditDefaultsOnly, Category = "Locomotion", meta = (ClampMin = "0.0", Units = "CentimetersPerSecond"))
@@ -123,6 +141,42 @@ protected:
 	/** Stiffness of the critically damped spring that turns the feet back to the capsule's facing once the character moves. */
 	UPROPERTY(EditDefaultsOnly, Category = "Locomotion|Turn In Place", meta = (ClampMin = "0.0"))
 	float RootYawOffsetBlendOutStiffness = 80.0f;
+
+	/** FK foot bone traced for the left leg. Its IK bone is set in the AnimGraph's Leg IK node. */
+	UPROPERTY(EditDefaultsOnly, Category = "Foot IK")
+	FName LeftFootBone = TEXT("foot_l");
+
+	/** FK foot bone traced for the right leg. Its IK bone is set in the AnimGraph's Leg IK node. */
+	UPROPERTY(EditDefaultsOnly, Category = "Foot IK")
+	FName RightFootBone = TEXT("foot_r");
+
+	/** Channel the feet trace the ground on. */
+	UPROPERTY(EditDefaultsOnly, Category = "Foot IK")
+	TEnumAsByte<ECollisionChannel> FootTraceChannel = ECC_Visibility;
+
+	/** How far above the mesh origin the foot trace starts: the highest ground a foot reaches up to. */
+	UPROPERTY(EditDefaultsOnly, Category = "Foot IK", meta = (ClampMin = "0.0", Units = "Centimeters"))
+	float FootTraceUpDistance = 50.0f;
+
+	/** How far below the mesh origin the foot trace ends: the lowest ground a foot reaches down to. */
+	UPROPERTY(EditDefaultsOnly, Category = "Foot IK", meta = (ClampMin = "0.0", Units = "Centimeters"))
+	float FootTraceDownDistance = 75.0f;
+
+	/** The pelvis drops at most this far to let the lower foot reach its ground. */
+	UPROPERTY(EditDefaultsOnly, Category = "Foot IK", meta = (ClampMin = "0.0", Units = "Centimeters"))
+	float MaxPelvisDrop = 35.0f;
+
+	/** Feet tilt onto slopes up to this angle, and no further on steeper ground. */
+	UPROPERTY(EditDefaultsOnly, Category = "Foot IK", meta = (ClampMin = "0.0", ClampMax = "90.0", Units = "Degrees"))
+	float MaxFootSlopeAngle = 35.0f;
+
+	/** Interpolation speed of the foot offsets and rotations toward their traced targets. */
+	UPROPERTY(EditDefaultsOnly, Category = "Foot IK", meta = (ClampMin = "0.0"))
+	float FootIKInterpSpeed = 15.0f;
+
+	/** Interpolation speed of the pelvis offset toward its target. Slower than the feet, so the body does not bob. */
+	UPROPERTY(EditDefaultsOnly, Category = "Foot IK", meta = (ClampMin = "0.0"))
+	float PelvisIKInterpSpeed = 10.0f;
 
 	/** The pawn owning the mesh. Null in the AnimBP editor preview, where every value keeps its default. */
 	UPROPERTY(Transient)
@@ -198,6 +252,33 @@ protected:
 	/** State of the spring that turns the feet back while moving. Reset while standing. */
 	UPROPERTY(Transient)
 	FFloatSpringState RootYawOffsetSpringState;
+
+	/**
+	 * Game thread copy of whether this instance runs a linked anim layer rather than the body graph. The mesh names only the
+	 * body instance as its anim instance.
+	 */
+	UPROPERTY(Transient)
+	bool bIsLinkedLayerInstance = false;
+
+	/** Game thread target of LeftFootOffset. */
+	UPROPERTY(Transient)
+	FVector LeftFootTargetOffset = FVector::ZeroVector;
+
+	/** Game thread target of RightFootOffset. */
+	UPROPERTY(Transient)
+	FVector RightFootTargetOffset = FVector::ZeroVector;
+
+	/** Game thread target of LeftFootRotation. */
+	UPROPERTY(Transient)
+	FRotator LeftFootTargetRotation = FRotator::ZeroRotator;
+
+	/** Game thread target of RightFootRotation. */
+	UPROPERTY(Transient)
+	FRotator RightFootTargetRotation = FRotator::ZeroRotator;
+
+	/** Game thread target of PelvisOffset. */
+	UPROPERTY(Transient)
+	FVector PelvisTargetOffset = FVector::ZeroVector;
 
 	/** Horizontal speed. Drives the locomotion blend spaces. */
 	UPROPERTY(Transient, BlueprintReadOnly, Category = "Locomotion")
@@ -279,6 +360,26 @@ protected:
 	/** Time in TurnRecoverySequence. */
 	UPROPERTY(Transient, BlueprintReadOnly, Category = "Locomotion|Turn In Place")
 	float TurnRecoveryTime = 0.0f;
+
+	/** Component space move of ik_foot_l onto the ground under the left foot. */
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "Foot IK")
+	FVector LeftFootOffset = FVector::ZeroVector;
+
+	/** Component space move of ik_foot_r onto the ground under the right foot. */
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "Foot IK")
+	FVector RightFootOffset = FVector::ZeroVector;
+
+	/** Component space tilt of ik_foot_l onto the slope under the left foot. */
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "Foot IK")
+	FRotator LeftFootRotation = FRotator::ZeroRotator;
+
+	/** Component space tilt of ik_foot_r onto the slope under the right foot. */
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "Foot IK")
+	FRotator RightFootRotation = FRotator::ZeroRotator;
+
+	/** Component space drop of the pelvis, zero or downward, so both legs reach their ground. */
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "Foot IK")
+	FVector PelvisOffset = FVector::ZeroVector;
 
 	/** View pitch, -90 (down) to 90 (up). Drives the aim offset. */
 	UPROPERTY(Transient, BlueprintReadOnly, Category = "Aim")
