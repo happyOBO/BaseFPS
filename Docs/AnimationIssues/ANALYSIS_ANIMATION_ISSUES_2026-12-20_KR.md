@@ -136,12 +136,30 @@ ABP_FPSCharacter AnimGraph
 | R6 | 제자리 회전을 구현합니다. AnimInstance에 `RootYawOffset`을 추가해 정지 중에만 root 뼈를 역회전시키고, 임계각(약 90°)을 넘으면 Lyra Turn 애니메이션을 재생합니다. 이동 중에는 현재처럼 몸 전체가 회전해도 자연스럽습니다. | 5 | R5의 정지·출발 상태와 맞물리므로 그 뒤에 둡니다. |
 | R7 | 발 IK를 적용합니다. Foot Placement, Leg IK, 골반 보정을 넣고 경사면 테스트 맵에서 확인합니다. 평지에서 floor hover 간격이 확인되면 메시 Z 오프셋도 함께 맞춥니다. | 1 | 그래프의 마지막 후처리 단계이므로, 출발·회전 애니메이션이 확정된 뒤에 조정해야 다시 손보는 일이 없습니다. |
 
+### 7.1 R1 결과 (2026-12-20)
+
+`ABP_FPSCharacter` AnimGraph를 다음 구조로 바꾸었습니다.
+
+```
+Locomotion 상태 머신 → SaveCachedPose "Locomotion"
+  ├ 하체: UseCachedPose
+  └ 상체: UseCachedPose → WeaponPose 레이어 → Slot 'UpperBody'
+→ Layered Blend per Bone (spine_01, 깊이 0, 가중치 1, 메시 공간 회전 블렌드)
+→ Inertialization → UpperBodyAim 레이어 → Output Pose (R7 발 IK 자리 메모)
+```
+
+- `ALI_FPSWeaponLayers`에 `WeaponPose`(입력 포즈 `InPose`) 레이어를 추가했습니다. 레이어 자체는 사용자가 에디터에서 만들었고, 입력 포즈 노드는 AnimBlueprint DSL로 넣었습니다. 인터페이스 그래프는 에디터에서 읽기 전용이라 직접 노드를 추가할 수 없습니다.
+- `ABP_FPSCharacter`와 `ABP_WeaponLayers_Rifle`의 `WeaponPose`는 현재 입력 포즈를 그대로 출력합니다. R4에서 Hip/ADS/Sprint 자세를 이 레이어에 넣습니다.
+- `UpperBody` 슬롯은 AnimBP 컴파일 시 엔진이 `SK_Mannequin`에 자동 등록합니다(`AnimGraphNode_Slot.cpp:78`). 템플릿 스켈레톤 파일은 저장하지 않았습니다.
+- PIE(클라이언트 2명) 검증: 서버와 두 클라이언트의 6개 폰 모두 라이플 레이어가 연결되었습니다. 원격 폰에 `MM_Rifle_Reload`를 `UpperBody` 슬롯으로 재생하자 0.8초 뒤 손이 18.8cm/46.8cm 움직였고, 발과 골반은 0.2~0.5cm, `spine_03`은 1.4cm만 움직였습니다. 몽타주가 상체에만 적용되는 것을 확인했습니다.
+- 몽타주가 없을 때는 상체와 하체가 같은 포즈이므로 화면상 변화는 없습니다.
+
 ---
 
 ## 8. 미확인 사항 및 외부 에셋
 
 - R5와 R6에는 Lyra 에셋이 필요합니다(`MM_Rifle_*` 출발·정지 클립, Turn 90 애니메이션, `MM_Rifle_Idle_Hipfire`). 가져오기 전에 의존성 목록을 뽑아 범위를 확인합니다.
-- R3 착수 전에 `MM_Rifle_Reload`가 AnimMontage인지 AnimSequence인지 확인해야 합니다. 시퀀스라면 몽타주를 새로 만들어야 합니다.
+- R3 착수 전에 `MM_Rifle_Reload`가 AnimMontage인지 AnimSequence인지 확인해야 합니다. 시퀀스라면 몽타주를 새로 만들어야 합니다. → 확인 완료: `MM_Rifle_Reload`, `MM_Rifle_Fire`, `MM_Rifle_Equip`은 모두 AnimSequence이므로 R3에서 몽타주를 새로 만듭니다.
 - 평지에서 Mover floor hover 간격의 존재 여부는 R0에서 측정합니다. → 측정 완료: 2.4cm입니다. R0 결과 전체는 `Docs/AnimationIssues/R0_BASELINE_2026-12-20_KR.md`에 있습니다.
 - 제자리 회전과 ADS가 서버 히트 검증(카메라 위치 기준 허용 오차)에 영향을 주지 않는지 R4와 R6에서 확인합니다.
 
