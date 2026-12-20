@@ -21,4 +21,7 @@ namespace FPSGameplayTags
 
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Data_Damage, "Data.Damage", "SetByCaller magnitude: damage of one weapon hit (GE_Damage).");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Data_Cooldown, "Data.Cooldown", "SetByCaller magnitude: cooldown duration in seconds (GE_Cooldown_WeaponFire).");
+
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Event_Weapon_MagazineInserted, "Event.Weapon.MagazineInserted",
+		"Sent by the reload montage's notify when the new magazine goes in. The server's reload ability moves rounds on it.");
 }

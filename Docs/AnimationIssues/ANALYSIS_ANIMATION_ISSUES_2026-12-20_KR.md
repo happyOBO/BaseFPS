@@ -154,6 +154,20 @@ Locomotion 상태 머신 → SaveCachedPose "Locomotion"
 - PIE(클라이언트 2명) 검증: 서버와 두 클라이언트의 6개 폰 모두 라이플 레이어가 연결되었습니다. 원격 폰에 `MM_Rifle_Reload`를 `UpperBody` 슬롯으로 재생하자 0.8초 뒤 손이 18.8cm/46.8cm 움직였고, 발과 골반은 0.2~0.5cm, `spine_03`은 1.4cm만 움직였습니다. 몽타주가 상체에만 적용되는 것을 확인했습니다.
 - 몽타주가 없을 때는 상체와 하체가 같은 포즈이므로 화면상 변화는 없습니다.
 
+### 7.2 R3 결과 (2026-12-20)
+
+재장전을 고정 시간 대기에서 몽타주 기반으로 바꾸었습니다. 계획은 `Docs/CODE_PLAN_RELOAD_MONTAGE_2026-12-20_KR.md`에 있습니다.
+
+- 에셋: `/Game/BaseFPS/Weapons/AM_Rifle_Reload`를 템플릿 시퀀스 `MM_Rifle_Reload`(2.2초)로 만들었습니다. 슬롯 트랙은 `UpperBody`, 블렌드 인·아웃은 0.25초입니다. 1.0초에 `FPS Gameplay Event` 노티파이(`UFPSAnimNotify_GameplayEvent`, 태그 `Event.Weapon.MagazineInserted`)를 두었습니다. 1.0초는 왼손이 탄창 주머니에서 올라와 가장 높아지는 시점이며, 화면으로 확인한 값은 아닙니다. `DA_Weapon_Rifle.ReloadMontage`에 이 몽타주를 지정했습니다.
+- 코드: `UFPSGameplayAbility_WeaponReload`가 `PlayMontageAndWait`로 몽타주를 재생하고, 서버에서만 `WaitGameplayEvent`로 노티파이 이벤트를 받아 `AFPSWeapon::Reload()`를 호출합니다. 몽타주 블렌드아웃이나 완료 시 정상 종료하고, 중단이나 취소 시 취소로 종료합니다. `UFPSWeaponData::ReloadDuration`은 삭제했습니다.
+- PIE 검증(클라이언트 2명, PIE_0 데디케이티드 서버). 클라이언트 1에서 0.35초 사격한 뒤 재장전 입력을 주고, 0.1초 간격으로 3초 동안 샘플링했습니다.
+  - 몽타주 재생: 입력 후 0.12초부터 1.97초까지 서버 폰, 클라이언트 1의 로컬 폰, 클라이언트 2가 보는 원격 폰 모두에서 `Montage_IsPlaying(AM_Rifle_Reload)`가 참이었고, 2.09초에 모두 거짓이 되었습니다. 원격 폰의 재생은 ASC 몽타주 복제로 이루어졌습니다.
+  - `State.Reloading`: 서버 ASC에서 같은 구간(0.12~1.97초) 동안만 붙어 있었습니다. 블렌드아웃이 시작될 때 어빌리티가 끝난 것입니다.
+  - 상체만 움직였습니다. 재생 중 최대 이동량은 로컬 폰과 원격 폰 모두 같았습니다. 손은 `hand_l` 83.5cm, `hand_r` 23.2cm였고, 몸통 `spine_03`은 3.6cm였습니다. 하체는 `pelvis` 1.0cm, `foot_l` 0.6cm, `foot_r` 0.3cm로 거의 움직이지 않았습니다.
+  - 탄약: 사격 뒤 서버 기준 탄창/예비가 27/90이었고, 1.04~1.15초 샘플 사이에 30/87로 바뀐 뒤 끝까지 그대로였습니다. 한 번만 바뀌었고, 바뀐 시점은 노티파이(몽타주 1.0초)와 일치합니다. 클라이언트 1의 복제 값도 같은 샘플에서 30/87이 되었습니다.
+  - 로그에 `has no ReloadMontage`나 `failed to play montage` 경고는 없었습니다.
+- 확인하지 않은 것: 재장전 도중 끊기는 경우(노티파이 전에 중단되면 탄약이 들어가지 않아야 함)와 1인칭 화면의 시각적 품질은 이번에 측정하지 않았습니다. 검증 스크립트는 `GetAll` 콘솔 명령의 로그 출력으로 서버 탄약을 읽었습니다(`MagazineAmmo`는 Python에 노출되지 않음).
+
 ---
 
 ## 8. 미확인 사항 및 외부 에셋

@@ -2,7 +2,9 @@
 
 #include "AbilitySystem/Abilities/FPSGameplayAbility_WeaponReload.h"
 
-#include "Abilities/Tasks/AbilityTask_WaitDelay.h"
+#include "Abilities/Tasks/AbilityTask_PlayMontageAndWait.h"
+#include "Abilities/Tasks/AbilityTask_WaitGameplayEvent.h"
+#include "Animation/AnimMontage.h"
 #include "BaseFPS.h"
 #include "FPSGameplayTags.h"
 #include "Weapon/FPSWeapon.h"
@@ -16,7 +18,7 @@ UFPSGameplayAbility_WeaponReload::UFPSGameplayAbility_WeaponReload(const FObject
 	InstancingPolicy = EGameplayAbilityInstancingPolicy::InstancedPerActor;
 	NetExecutionPolicy = EGameplayAbilityNetExecutionPolicy::LocalPredicted;
 
-	// The server refills the magazine when its own wait ends; the client's end, which may arrive first, must not cut it short.
+	// The server refills the magazine on its own montage's notify; the client's end, which may arrive first, must not cut it short.
 	bServerRespectsRemoteAbilityCancellation = false;
 
 	// UFPSGameplayAbility_WeaponFire is blocked by this tag.
@@ -66,23 +68,56 @@ void UFPSGameplayAbility_WeaponReload::ActivateAbility(const FGameplayAbilitySpe
 		return;
 	}
 
-	// TODO: Play the reload montage here in step 8 and finish on its notify instead of a fixed delay.
-	UAbilityTask_WaitDelay* WaitReload = UAbilityTask_WaitDelay::WaitDelay(this, WeaponData->GetReloadDuration());
-	WaitReload->OnFinish.AddDynamic(this, &ThisClass::OnReloadFinished);
-	WaitReload->ReadyForActivation();
-}
-
-void UFPSGameplayAbility_WeaponReload::OnReloadFinished()
-{
-	// Both sides wait the same duration. Only the server moves rounds; the owner receives the counts by replication.
-	if (CurrentActorInfo != nullptr && CurrentActorInfo->IsNetAuthority())
+	UAnimMontage* ReloadMontage = WeaponData->GetReloadMontage();
+	if (!IsValid(ReloadMontage))
 	{
-		AFPSWeapon* Weapon = Cast<AFPSWeapon>(GetSourceObject(CurrentSpecHandle, CurrentActorInfo));
-		if (IsValid(Weapon))
-		{
-			Weapon->Reload();
-		}
+		UE_LOG(LogBaseFPS, Error, TEXT("%s: %s has no ReloadMontage"), *GetNameSafe(this), *GetNameSafe(WeaponData));
+		EndAbility(Handle, ActorInfo, ActivationInfo, true, true);
+		return;
 	}
 
+	// Only the server moves rounds, so only it listens. Started before the montage so the notify cannot be missed.
+	if (ActorInfo->IsNetAuthority())
+	{
+		UAbilityTask_WaitGameplayEvent* WaitMagazine = UAbilityTask_WaitGameplayEvent::WaitGameplayEvent(
+			this, FPSGameplayTags::Event_Weapon_MagazineInserted, nullptr, true, true);
+		WaitMagazine->EventReceived.AddDynamic(this, &ThisClass::OnMagazineInserted);
+		WaitMagazine->ReadyForActivation();
+	}
+
+	// Played through the ASC, so the server replicates it to the other clients and the owner predicts its own copy.
+	UAbilityTask_PlayMontageAndWait* PlayReload = UAbilityTask_PlayMontageAndWait::CreatePlayMontageAndWaitProxy(
+		this, NAME_None, ReloadMontage);
+	PlayReload->OnBlendOut.AddDynamic(this, &ThisClass::OnReloadMontageEnded);
+	PlayReload->OnCompleted.AddDynamic(this, &ThisClass::OnReloadMontageEnded);
+	PlayReload->OnInterrupted.AddDynamic(this, &ThisClass::OnReloadMontageInterrupted);
+	PlayReload->OnCancelled.AddDynamic(this, &ThisClass::OnReloadMontageInterrupted);
+	PlayReload->ReadyForActivation();
+}
+
+void UFPSGameplayAbility_WeaponReload::OnMagazineInserted(FGameplayEventData Payload)
+{
+	if (CurrentActorInfo == nullptr || !CurrentActorInfo->IsNetAuthority())
+	{
+		return;
+	}
+
+	// The owner receives the new counts by replication.
+	AFPSWeapon* Weapon = Cast<AFPSWeapon>(GetSourceObject(CurrentSpecHandle, CurrentActorInfo));
+	if (!IsValid(Weapon))
+	{
+		return;
+	}
+
+	Weapon->Reload();
+}
+
+void UFPSGameplayAbility_WeaponReload::OnReloadMontageEnded()
+{
 	EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true, false);
+}
+
+void UFPSGameplayAbility_WeaponReload::OnReloadMontageInterrupted()
+{
+	EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true, true);
 }

@@ -30,7 +30,6 @@ public:
 	float GetFireInterval() const { return FireInterval; }
 	int32 GetMagazineSize() const { return MagazineSize; }
 	int32 GetInitialReserveAmmo() const { return InitialReserveAmmo; }
-	float GetReloadDuration() const { return ReloadDuration; }
 	TSubclassOf<UAnimInstance> GetAnimLayerClass() const { return AnimLayerClass; }
 	UAnimMontage* GetReloadMontage() const { return ReloadMontage; }
 
@@ -47,7 +46,10 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Animation")
 	TSubclassOf<UAnimInstance> AnimLayerClass = nullptr;
 
-	/** Played on the holder's body mesh by the reload ability; its UpperBody slot track drives the upper body only (AM_*_Reload). */
+	/**
+	 * Played on the holder's body mesh by the reload ability; its UpperBody slot track drives the upper body only (AM_*_Reload).
+	 * Its length is the reload time. A notify sending Event.Weapon.MagazineInserted marks when the server moves rounds.
+	 */
 	UPROPERTY(EditDefaultsOnly, Category = "Animation")
 	TObjectPtr<UAnimMontage> ReloadMontage = nullptr;
 
@@ -69,7 +71,4 @@ protected:
 	/** Rounds outside the magazine when the weapon is spawned. */
 	UPROPERTY(EditDefaultsOnly, Category = "Ammo", meta = (ClampMin = "0"))
 	int32 InitialReserveAmmo = 90;
-
-	UPROPERTY(EditDefaultsOnly, Category = "Ammo", meta = (ClampMin = "0.0", Units = "Seconds"))
-	float ReloadDuration = 2.0f;
 };
