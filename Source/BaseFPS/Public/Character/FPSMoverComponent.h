@@ -32,7 +32,7 @@ protected:
 	 */
 	void ApplyInputs(const FFPSMoverInputs& Inputs);
 
-	/** Ground speed for the requested gait. Sprint beats walk; walk beats jog. */
+	/** Ground speed for the requested gait. Aim caps every gait at AimSpeed; sprint beats walk; walk beats jog. */
 	float GetGaitSpeed(const FFPSMoverInputs& Inputs) const;
 
 	/**
@@ -50,6 +50,10 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, Category = "Mover|Gait", meta = (ClampMin = "0.0", Units = "CentimetersPerSecond"))
 	float SprintSpeed = 900.0f;
+
+	/** Highest ground speed while aiming. Walking slower than this stays at the walk speed. */
+	UPROPERTY(EditDefaultsOnly, Category = "Mover|Gait", meta = (ClampMin = "0.0", Units = "CentimetersPerSecond"))
+	float AimSpeed = 300.0f;
 
 	/** Ground acceleration while standing. Crouched values come from UStanceSettings. */
 	UPROPERTY(EditDefaultsOnly, Category = "Mover|Gait", meta = (ClampMin = "0.0", Units = "CentimetersPerSecondSquared"))

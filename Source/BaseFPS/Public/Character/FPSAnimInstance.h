@@ -14,8 +14,8 @@ class UCharacterMoverComponent;
  * Parent class of the character body AnimBP (ABP_FPSCharacter) and the weapon layer AnimBPs (ABP_WeaponLayers_*).
  * NativeUpdateAnimation copies the owner's state on the game thread; NativeThreadSafeUpdateAnimation derives the values the
  * anim graph reads on a worker thread. Simulated proxies work the same way: velocity and falling come from the Mover
- * component's replicated state, view pitch from the pawn's replicated view, and State.Sprinting from the replicated
- * activation-owned tags of the sprint ability.
+ * component's replicated state, view pitch from the pawn's replicated view, and State.Sprinting and State.Aiming from the
+ * replicated activation-owned tags of the sprint and aim abilities.
  */
 UCLASS()
 class BASEFPS_API UFPSAnimInstance : public UAnimInstance
@@ -69,6 +69,10 @@ protected:
 	/** True while the owner's ASC carries State.Sprinting. */
 	UPROPERTY(Transient, BlueprintReadOnly, Category = "Locomotion")
 	bool bIsSprinting = false;
+
+	/** True while the owner's ASC carries State.Aiming. The weapon layer's WeaponPose switches to its aim pose on it. */
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "Aim")
+	bool bIsAiming = false;
 
 	/** View pitch, -90 (down) to 90 (up). Drives the aim offset. */
 	UPROPERTY(Transient, BlueprintReadOnly, Category = "Aim")

@@ -20,6 +20,9 @@ UFPSGameplayAbility_Sprint::UFPSGameplayAbility_Sprint(const FObjectInitializer&
 
 	// GE_StaminaRegen ignores this tag, so regeneration pauses while sprinting.
 	ActivationOwnedTags.AddTag(FPSGameplayTags::State_Sprinting);
+
+	// Aiming and sprinting exclude each other; the aim ability is blocked by State.Sprinting in turn.
+	ActivationBlockedTags.AddTag(FPSGameplayTags::State_Aiming);
 }
 
 void UFPSGameplayAbility_Sprint::ActivateAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,

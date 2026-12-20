@@ -39,6 +39,7 @@ public:
 
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
 	virtual void PostInitializeComponents() override;
+	virtual void Tick(float DeltaSeconds) override;
 	virtual void PossessedBy(AController* NewController) override;
 	virtual void OnRep_PlayerState() override;
 	virtual void UnPossessed() override;
@@ -103,6 +104,9 @@ protected:
 	/** The body mesh recreated its anim instance, which drops every linked layer. Links the held weapon's layers again. */
 	UFUNCTION()
 	void OnBodyAnimInitialized();
+
+	/** State.Aiming was added to or removed from the ASC. On the locally controlled pawn, starts moving the camera's field of view. */
+	void OnAimingTagChanged(const FGameplayTag Tag, int32 NewCount);
 
 	UFUNCTION()
 	void OnRep_Weapon();
@@ -182,4 +186,23 @@ protected:
 
 	UPROPERTY(Transient)
 	bool bCrouchHeld = false;
+
+	/** Camera field of view while aiming. The hip value is the camera's own FieldOfView, read at startup. */
+	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "5.0", ClampMax = "170.0", Units = "Degrees"))
+	float AimFieldOfView = 65.0f;
+
+	/** How fast the field of view follows aiming (FMath::FInterpTo speed). 0 snaps. */
+	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0.0"))
+	float AimFieldOfViewInterpSpeed = 15.0f;
+
+	/** The camera's field of view when not aiming, taken from FirstPersonCamera after the BP's values are applied. */
+	UPROPERTY(Transient)
+	float HipFieldOfView = 90.0f;
+
+	/** Local view state: true while the ASC carries State.Aiming. Only set on the locally controlled pawn. */
+	UPROPERTY(Transient)
+	bool bIsAimingView = false;
+
+	/** RegisterGameplayTagEvent handle on CachedAbilitySystem for State.Aiming. */
+	FDelegateHandle AimingTagEventHandle;
 };

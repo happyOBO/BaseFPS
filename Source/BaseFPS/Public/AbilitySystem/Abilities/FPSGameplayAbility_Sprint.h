@@ -15,7 +15,7 @@ class UGameplayEffect;
  * Movement follows the activation-owned State.Sprinting tag: AFPSCharacter::ProduceInput sends it with every Mover input cmd,
  * and UFPSMoverComponent applies the sprint speed (on the server only while its own copy of this ability is active).
  * The start cost is CostGameplayEffectClass; the drain is SprintEffectClass, applied while active.
- * Ends on input release or when Stamina reaches 0.
+ * Ends on input release or when Stamina reaches 0. Cannot start while aiming (State.Aiming).
  */
 UCLASS()
 class BASEFPS_API UFPSGameplayAbility_Sprint : public UGameplayAbility

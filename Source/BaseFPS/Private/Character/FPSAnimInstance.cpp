@@ -40,10 +40,11 @@ void UFPSAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	// Mover keeps this state as gameplay tags in its sync state, so it also holds on simulated proxies.
 	bIsFalling = IsValid(MoverComponent) && MoverComponent->IsFalling();
 
-	// State.Sprinting is an activation-owned tag of the sprint ability. ReplicateActivationOwnedTags (on by default) sends it
-	// to every client, so other players' characters sprint too. The ASC lives on the PlayerState and may arrive later.
+	// State.Sprinting and State.Aiming are activation-owned tags. ReplicateActivationOwnedTags (on by default) sends them to every
+	// client, so other players' characters sprint and aim too. The ASC lives on the PlayerState and may arrive later.
 	const UAbilitySystemComponent* AbilitySystem = UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(OwningPawn);
 	bIsSprinting = IsValid(AbilitySystem) && AbilitySystem->HasMatchingGameplayTag(FPSGameplayTags::State_Sprinting);
+	bIsAiming = IsValid(AbilitySystem) && AbilitySystem->HasMatchingGameplayTag(FPSGameplayTags::State_Aiming);
 }
 
 void UFPSAnimInstance::NativeThreadSafeUpdateAnimation(float DeltaSeconds)

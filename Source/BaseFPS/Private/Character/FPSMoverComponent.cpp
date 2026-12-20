@@ -71,12 +71,20 @@ void UFPSMoverComponent::ApplyInputs(const FFPSMoverInputs& Inputs)
 
 float UFPSMoverComponent::GetGaitSpeed(const FFPSMoverInputs& Inputs) const
 {
+	const float BaseSpeed = Inputs.bWantsToWalk ? WalkSpeed : JogSpeed;
+
+	// Aiming only slows the character, so the server takes the client's flag as it is.
+	if (Inputs.bWantsToAim)
+	{
+		return FMath::Min(BaseSpeed, AimSpeed);
+	}
+
 	if (Inputs.bWantsToSprint && CanSprint())
 	{
 		return SprintSpeed;
 	}
 
-	return Inputs.bWantsToWalk ? WalkSpeed : JogSpeed;
+	return BaseSpeed;
 }
 
 bool UFPSMoverComponent::CanSprint() const

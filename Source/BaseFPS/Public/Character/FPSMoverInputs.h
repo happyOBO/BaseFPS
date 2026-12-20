@@ -29,6 +29,10 @@ struct BASEFPS_API FFPSMoverInputs : public FMoverDataStructBase
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Mover")
 	bool bWantsToCrouch = false;
 
+	/** Set while the owner's ASC carries State.Aiming. Caps the ground speed at the aim speed; not checked by the server. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Mover")
+	bool bWantsToAim = false;
+
 	//~ FMoverDataStructBase
 	virtual FMoverDataStructBase* Clone() const override { return new FFPSMoverInputs(*this); }
 	virtual UScriptStruct* GetScriptStruct() const override { return StaticStruct(); }

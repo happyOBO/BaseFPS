@@ -52,8 +52,10 @@ namespace FPSCharacterPrivate
 AFPSCharacter::AFPSCharacter(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
 {
-	// Movement ticks on the Mover component's own tick functions; the actor itself has nothing to tick.
-	PrimaryActorTick.bCanEverTick = false;
+	// Movement ticks on the Mover component's own tick functions. The actor ticks only while the local camera's field of
+	// view moves toward its aiming target (OnAimingTagChanged turns it on, Tick turns it off).
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bStartWithTickEnabled = false;
 
 	// Mover replicates movement through its Network Prediction backend; actor movement replication would fight it.
 	SetReplicatingMovement(false);
@@ -116,6 +118,35 @@ void AFPSCharacter::PostInitializeComponents()
 	{
 		Mesh->OnAnimInitialized.AddDynamic(this, &ThisClass::OnBodyAnimInitialized);
 	}
+
+	// BP_PlayerCharacter's camera values are in place by now; aiming returns to this field of view.
+	if (IsValid(FirstPersonCamera))
+	{
+		HipFieldOfView = FirstPersonCamera->FieldOfView;
+	}
+}
+
+void AFPSCharacter::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+
+	// Only enabled on the locally controlled pawn while the field of view is moving.
+	if (!IsValid(FirstPersonCamera))
+	{
+		SetActorTickEnabled(false);
+		return;
+	}
+
+	const float TargetFieldOfView = bIsAimingView ? AimFieldOfView : HipFieldOfView;
+	const float NewFieldOfView = FMath::FInterpTo(FirstPersonCamera->FieldOfView, TargetFieldOfView, DeltaSeconds, AimFieldOfViewInterpSpeed);
+	if (FMath::IsNearlyEqual(NewFieldOfView, TargetFieldOfView, 0.05f))
+	{
+		FirstPersonCamera->SetFieldOfView(TargetFieldOfView);
+		SetActorTickEnabled(false);
+		return;
+	}
+
+	FirstPersonCamera->SetFieldOfView(NewFieldOfView);
 }
 
 void AFPSCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -325,6 +356,12 @@ void AFPSCharacter::InitAbilitySystem()
 	AbilitySystem->InitAbilityActorInfo(FPSPlayerState, this);
 	CachedAbilitySystem = AbilitySystem;
 
+	// Every machine listens; OnAimingTagChanged acts only on the locally controlled pawn. Init can run again with the same ASC.
+	if (!AimingTagEventHandle.IsValid())
+	{
+		AimingTagEventHandle = AbilitySystem->RegisterGameplayTagEvent(FPSGameplayTags::State_Aiming).AddUObject(this, &ThisClass::OnAimingTagChanged);
+	}
+
 	// Montages from abilities play on the actor info's mesh, which InitFromActor takes with FindComponentByClass: the first
 	// skeletal mesh created, so the body mesh as long as the constructor creates it before FirstPersonMesh. The first person
 	// mesh copies the body pose, so a montage on the body shows on both.
@@ -344,9 +381,25 @@ void AFPSCharacter::UninitAbilitySystem()
 	GrantedAbilityHandles.TakeFromAbilitySystem(AbilitySystem);
 	WeaponAbilityHandles.TakeFromAbilitySystem(AbilitySystem);
 
+	// Without an ASC nothing can end the aim view any more; put the camera back now.
+	bIsAimingView = false;
+	SetActorTickEnabled(false);
+	if (IsValid(FirstPersonCamera))
+	{
+		FirstPersonCamera->SetFieldOfView(HipFieldOfView);
+	}
+
 	if (!IsValid(AbilitySystem))
 	{
+		AimingTagEventHandle.Reset();
 		return;
+	}
+
+	// Our own listener, whichever pawn is the avatar now.
+	if (AimingTagEventHandle.IsValid())
+	{
+		AbilitySystem->UnregisterGameplayTagEvent(AimingTagEventHandle, FPSGameplayTags::State_Aiming);
+		AimingTagEventHandle.Reset();
 	}
 
 	// A respawned pawn may already be the avatar; only detach ourselves.
@@ -477,6 +530,18 @@ void AFPSCharacter::OnBodyAnimInitialized()
 	RefreshWeaponAnimLayers();
 }
 
+void AFPSCharacter::OnAimingTagChanged(const FGameplayTag Tag, int32 NewCount)
+{
+	// The field of view is the owner's view only. Other machines see the aim through the anim instance.
+	if (!IsLocallyControlled())
+	{
+		return;
+	}
+
+	bIsAimingView = NewCount > 0;
+	SetActorTickEnabled(true);
+}
+
 void AFPSCharacter::OnRep_Weapon()
 {
 	// Also fires again when a weapon reference that arrived before the weapon actor resolves.
@@ -524,6 +589,9 @@ void AFPSCharacter::ProduceInput_Implementation(int32 SimTimeMs, FMoverInputCmdC
 	// ability never touches the movement component.
 	const UAbilitySystemComponent* AbilitySystem = GetAbilitySystemComponent();
 	FPSInputs.bWantsToSprint = IsValid(AbilitySystem) && AbilitySystem->HasMatchingGameplayTag(FPSGameplayTags::State_Sprinting);
+
+	// Same for the aim ability's State.Aiming, which slows the ground speed.
+	FPSInputs.bWantsToAim = IsValid(AbilitySystem) && AbilitySystem->HasMatchingGameplayTag(FPSGameplayTags::State_Aiming);
 
 	// A press goes out with one simulation tick. Held states carry over, since the game may tick slower than the simulation.
 	bIsJumpJustPressed = false;

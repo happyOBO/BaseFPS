@@ -13,9 +13,13 @@ namespace FPSGameplayTags
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Input_Walk, "Input.Walk", "Walk toggle input. Bound natively by AFPSCharacter.");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Input_Crouch, "Input.Crouch", "Crouch toggle input. Bound natively by AFPSCharacter.");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Input_CrouchHold, "Input.CrouchHold", "Crouch while held. Bound natively by AFPSCharacter.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Input_Aim, "Input.Aim",
+		"Aim input. Activates abilities granted with this tag while held and releases them on key up.");
 
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(State_Sprinting, "State.Sprinting", "Owned while the sprint ability is active. Stamina regeneration is off while it is present.");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(State_Reloading, "State.Reloading", "Owned while a weapon reload ability is active. Blocks weapon fire.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(State_Aiming, "State.Aiming",
+		"Owned while the aim ability is active. Slows ground movement, narrows the local camera's field of view and blocks sprint.");
 
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Cooldown_Weapon_Fire, "Cooldown.Weapon.Fire", "Granted by GE_Cooldown_WeaponFire for the weapon's fire interval. Fire cannot activate while it is present.");
 
