@@ -1,0 +1,156 @@
+# 애니메이션 문제 분석 및 작업 계획 (2026-12-20)
+
+브랜치: `spike/mover-foundation` (커밋 `b2ca099` 기준)
+
+이 문서는 Mover 전환 이후 보고된 애니메이션 문제 5건의 원인과 해결 방향, 작업 순서를 정리합니다. 이 문서 작성 시점에는 코드와 에셋을 수정하지 않았습니다.
+
+---
+
+## 1. 보고된 문제
+
+1. 경사면에서 발이 지면에 닿지 않고 떠 있습니다.
+2. 정지(Idle) 상태에서 처음 움직일 때 발을 내딛는 모습이 어색합니다.
+3. 무기별 Anim Layer가 필요하며, 현재 구조가 확장 가능한지 확인이 필요합니다.
+4. 재장전(Reload)과 조준(ADS) 애니메이션을 적용해야 합니다.
+5. 마우스로 좌우 회전할 때 발을 옮기는 모션 없이 몸 전체가 회전합니다.
+
+---
+
+## 2. 결론 요약
+
+다섯 문제는 각각 별개의 버그가 아닙니다. 공통 원인은 **바디 AnimGraph에 기본 구성 요소가 아직 없다는 점**입니다. 에디터에서 `ABP_FPSCharacter`를 직접 읽은 결과, AnimGraph는 다음 구조가 전부였습니다.
+
+```
+Locomotion 상태 머신(Grounded / Sprinting / Falling) → UpperBodyAim 레이어 → Root
+```
+
+몽타주 슬롯, Inertialization, 발 IK, 제자리 회전, ADS 자세가 모두 없습니다. 따라서 그래프 뼈대를 먼저 재구성하고, 그 위에 각 항목을 하나씩 올리는 순서로 진행합니다.
+
+---
+
+## 3. 확인한 현재 구성
+
+| 항목 | 현재 상태 | 위치 |
+|---|---|---|
+| 바디 AnimGraph | `Locomotion` 상태 머신 → `UpperBodyAim` Linked Layer → Root. Slot, Inertialization, IK 노드가 없습니다. | `Content/BaseFPS/Characters/Animations/ABP_FPSCharacter` |
+| 상태 머신 | `Grounded`, `Sprinting`, `Falling` 세 상태가 각각 `GroundLocomotion`, `Sprint`, `InAir` 레이어를 호출합니다. | 같은 에셋 |
+| 라이플 레이어 | `GroundLocomotion` = `BS_Rifle_Locomotion`(Direction × GroundSpeed), `Sprint` = 같은 BS에 Y=600 고정과 PlayRate 1.5, `UpperBodyAim` = `AO_Rifle`(AimPitch/90) | `Content/BaseFPS/Weapons/ABP_WeaponLayers_Rifle` |
+| 정지 샘플 | `MF_Rifle_Idle_ADS` (조준 자세의 여성형 클립) | `BS_Rifle_Locomotion` |
+| 무기 레이어 연결 | `UFPSWeaponData::AnimLayerClass`를 `GetMesh()->LinkAnimClassLayers`로 연결합니다. 해제(unlink) 코드는 없습니다. | `FPSCharacter.cpp:412-431` |
+| 재장전 | `UAbilityTask_WaitDelay`로 고정 시간만 기다립니다. 몽타주를 재생하지 않습니다. | `FPSGameplayAbility_WeaponReload.cpp:69-72` |
+| ADS | 입력, 태그, 어빌리티가 모두 없습니다. | — |
+| 몸 회전 | `ProduceInput`이 매 틱 시선 yaw를 `OrientationIntent`로 보냅니다. Mover의 `TurningRate` 기본값은 500°/s입니다. | `FPSCharacter.cpp:456-465`, `CommonLegacyMovementSettings.h:119` |
+| 바닥 감지 | Mover `FloorSweepDistance` 40cm, `MaxWalkSlopeCosine` 0.71 (기본값) | `CommonLegacyMovementSettings.h:41-45` |
+| 몽타주 후보 에셋 | `MM_Rifle_Reload`, `MM_Rifle_Fire`, `MM_Rifle_Equip`, `MM_Rifle_DryFire` (몽타주인지 시퀀스인지 미확인) | `Content/Characters/Mannequins/Anims/Rifle` |
+
+---
+
+## 4. 문제별 원인 분석
+
+### 4.1 경사면에서 발이 떠 있음
+
+발 IK가 없는 것이 원인입니다. 캡슐은 아래쪽 반구의 한 점으로 경사면에 닿으므로, 캡슐 중심 아래에 붙은 메시 루트는 경사면 표면보다 높은 곳에 위치합니다. 애니메이션은 평지 기준으로 제작되어 있어서, 내리막 쪽 발은 공중에 뜨고 오르막 쪽 발은 지면에 파묻힙니다. 현재 AnimGraph에는 이 차이를 보정하는 Foot Placement, Leg IK, 골반 높이 보정 노드가 없습니다.
+
+평지에서도 Mover가 캡슐을 지면에서 약간 띄워 두는 간격(floor hover)이 있는지는 아직 측정하지 않았습니다. 이 간격이 있다면 메시 Z 오프셋도 함께 맞춰야 합니다.
+
+### 4.2 정지 상태에서 출발할 때 발 내딛기가 어색함
+
+다음 원인이 겹쳐 있습니다.
+
+1. 출발(Start) 애니메이션이 없습니다. 블렌드스페이스가 속도에 따라 Idle과 Walk/Jog 루프를 선형으로 섞을 뿐이므로, 체중 이동 없이 루프가 서서히 켜지는 형태가 됩니다.
+2. 정지 샘플은 `MF_Rifle_Idle_ADS`(견착 조준 자세)이고, Jog 클립은 총을 내리고 크게 흔드는 자세입니다. 그래서 출발하는 순간 상체 자세가 함께 크게 바뀝니다. 이전 분석에서는 손 높이가 10~20cm 내려가고 약 35° 기울어지는 것으로 측정되었습니다(`CODE_PLAN_LOCOMOTION_REWORK_2026-12-18_KR.md` 1.4절, 원인 U2).
+3. 싱크 그룹, 블렌드스페이스 입력 스무딩, Inertialization, Stride Warping이 없습니다. 정지 직전에는 Direction을 0으로 강제하므로 방향 입력이 순간적으로 바뀝니다(`FPSAnimInstance.cpp:56`).
+4. 가속 2048은 0.3초 만에 600에 도달하는 값입니다. 짧은 시간 안에 블렌드가 따라가야 하므로 어색함이 더 두드러집니다.
+
+이 원인들은 2026-12-18 로코모션 재정비 분석의 원인 1~6, U1~U2와 같으며, Mover 전환 결정 때문에 아직 해결되지 않은 상태입니다.
+
+### 4.3 무기별 Anim Layer 확장성
+
+현재 구조는 절반만 확장 가능합니다. 무기 데이터 에셋(`DA_Weapon_*`)이 `AnimLayerClass`를 갖고, 무기를 장착하면 해당 레이어를 바디 메시에 연결하는 경로는 이미 동작합니다. 새 무기는 새 `ABP_WeaponLayers_*`와 데이터 에셋만 추가하면 연결됩니다.
+
+다만 다음 네 가지가 부족합니다.
+
+1. 무기 교체 시 이전 레이어를 해제하는 코드가 없습니다(8a 리뷰 제안 #2).
+2. 레이어 그래프 안에 블렌드스페이스 플레이어와 로직이 통째로 들어 있습니다. 무기가 늘어나면 같은 로직이 무기마다 중복됩니다. Lyra처럼 판단 로직은 바디 AnimBP에 두고, 레이어는 애니메이션 에셋만 제공하도록 옮겨야 합니다.
+3. 사격, 재장전, 장착 몽타주를 담을 필드가 무기 데이터에 없습니다.
+4. `ALI_FPSWeaponLayers`에는 `GroundLocomotion`, `InAir`, `Sprint`, `UpperBodyAim`만 있습니다. ADS 자세, 무기 자세(Hip/ADS/Sprint), 제자리 회전 같은 레이어가 없습니다.
+
+### 4.4 재장전과 ADS 미적용
+
+재장전 어빌리티는 아직 고정 시간 대기(`WaitDelay`)로만 동작합니다. 코드에 몽타주 재생을 추가하더라도, AnimGraph에 Slot 노드가 없으므로 몽타주가 화면에 나타나지 않습니다.
+
+또한 GAS의 `ActorInfo`는 메시를 `FindComponentByClass`로 찾기 때문에, 1인칭 메시와 바디 메시 중 어느 쪽이 잡힐지 보장되지 않습니다. 몽타주는 바디 메시에서 재생되어야 1인칭 메시가 포즈를 복사해 따라갈 수 있습니다.
+
+ADS는 입력 액션, 게임플레이 태그, 어빌리티, 이동 속도 감소, 카메라 FOV, 애니메이션 자세가 모두 없는 상태입니다. 1인칭 조준기 정렬은 카메라가 1인칭 메시의 `head` 소켓에 붙어 있는 현재 구조와 충돌할 수 있습니다.
+
+### 4.5 마우스 회전 시 몸 전체가 회전함
+
+캐릭터는 매 틱 시선 yaw를 Mover의 `OrientationIntent`로 보내고, Mover는 초당 500°로 캡슐을 그 방향으로 돌립니다. 결과적으로 캡슐과 메시가 카메라 회전을 거의 즉시 따라갑니다.
+
+애니메이션 쪽에는 이 회전을 흡수하는 장치(Root Yaw Offset)도, 제자리 회전(Turn in Place) 애니메이션도 없습니다. 그래서 발이 바닥에 고정되지 않고 몸 전체가 미끄러지듯 회전합니다.
+
+---
+
+## 5. 처음 나오는 UE5 개념
+
+| 개념 | 설명 | UE3 대응 |
+|---|---|---|
+| Slot 노드 | 몽타주가 재생되는 위치입니다. 이 노드가 없으면 몽타주를 재생해도 포즈에 반영되지 않습니다. | `AnimNodeSlot` |
+| Inertialization | 이전 포즈의 움직임 속도를 감쇠시키면서 새 포즈로 넘어가는 전환 방식입니다. 두 포즈를 모두 계산해 섞는 크로스페이드와 달리 새 포즈만 계산하며, 튐이 없습니다. | 없음 (UE3는 항상 크로스페이드) |
+| Layered Blend per Bone | 특정 뼈를 기준으로 상체와 하체에 서로 다른 포즈를 적용합니다. | `AnimNodeBlendPerBone` |
+| Foot Placement / Leg IK | 발을 실제 지면에 맞추고 골반 높이를 보정합니다. Foot Placement 노드는 AnimationWarping 플러그인에 있습니다. | `SkelControlFootPlacement`, `SkelControlLimb` |
+| Root Yaw Offset | 캡슐은 시선을 따라 회전하게 두고, 애니메이션에서만 root 뼈를 반대 방향으로 돌려 발을 바닥에 고정하는 Lyra 방식입니다. 비틀림이 임계각을 넘으면 제자리 회전 애니메이션을 재생해 몸을 맞춥니다. 네트워크 이동 코드를 바꾸지 않습니다. | 없음 |
+
+---
+
+## 6. 목표 AnimGraph 구조
+
+```
+ABP_FPSCharacter AnimGraph
+ ├ Locomotion 상태 머신 (Idle / Start / Cycle / Stop / TurnInPlace / Falling)
+ ├ Inertialization
+ ├ Stride Warping / Orientation Warping
+ ├ Layered Blend per Bone (spine_01 위 = 무기 자세, 아래 = 로코모션)
+ │   └ 무기 자세 레이어: Hip / ADS / Sprint
+ ├ UpperBody Slot (사격·재장전·장착 몽타주)
+ ├ UpperBodyAim 레이어 (에임 오프셋)
+ └ Foot Placement + Leg IK + 골반 보정
+```
+
+판단 로직과 상태 머신은 바디 AnimBP 한 곳에 두고, 무기별 차이는 레이어가 제공하는 애니메이션 에셋과 무기 데이터의 몽타주로만 표현합니다.
+
+---
+
+## 7. 작업 순서
+
+각 단계는 `/cpp-plan` → `/cpp-write` → `/cpp-review` 순서로 진행하며, 단계마다 PIE(Listen/2)에서 검증합니다.
+
+| 단계 | 작업 | 해결 항목 | 이 순서인 이유 |
+|---|---|---|---|
+| R0 | 수정 전 기준 영상과 수치를 기록합니다. 경사면에서의 발 높이 차이, 출발 시 발 미끄러짐 거리, 제자리 회전 시 발 이동량을 측정합니다. | 전체 | 수정 전후를 같은 기준으로 비교하기 위해서입니다. |
+| R1 | AnimGraph 뼈대를 재구성합니다. 상태 머신 뒤에 Inertialization, Layered Blend per Bone, `UpperBody` Slot, 에임 오프셋, 발 IK 자리를 순서대로 둡니다. `ALI_FPSWeaponLayers`에 무기 자세 레이어를 추가합니다. | 3, 4의 전제 | 이후 모든 단계가 이 그래프에 노드를 추가하기 때문입니다. |
+| R2 | 무기 애니메이션 데이터를 정리합니다. `UFPSWeaponData`에 Reload/Fire/Equip 몽타주 필드를 추가하고, 무기 교체 시 레이어를 해제한 뒤 다시 연결합니다. 레이어는 애니메이션 에셋만 제공하도록 옮기고, GAS `ActorInfo`의 메시를 바디 메시로 고정합니다. | 3 | R3과 R4가 이 데이터를 사용하기 때문입니다. |
+| R3 | 재장전 몽타주를 적용합니다. `PlayMontageAndWait`로 재생하고, 탄약 이동은 노티파이 이벤트 시점에 서버에서만 처리합니다. 다른 플레이어 화면의 재생은 ASC 몽타주 복제로 확인합니다. | 4 | 범위가 작고, R1·R2 구조를 검증하는 첫 사례가 되기 때문입니다. |
+| R4 | ADS를 구현합니다. 입력 액션, `State.Aiming` 태그, 로컬 예측 어빌리티, Mover 이동 속도 감소, 카메라 FOV, ADS 상체 자세 레이어를 추가합니다. 1인칭 조준기 정렬은 이전 계획의 U7(카메라를 `head` 소켓에서 분리)과 함께 판단합니다. | 4 | R1의 상체 분리가 있어야 ADS 자세를 상체에만 적용할 수 있기 때문입니다. |
+| R5 | 출발 동작을 개선합니다. 정지 자세를 Hipfire로 교체하고, 싱크 그룹, 블렌드스페이스 스무딩, Stride/Orientation Warping, Lyra 출발·정지 애니메이션을 적용합니다. 이전 단계 A·B 계획을 Mover 기준으로 다시 작성합니다. | 2 | 기존 `CODE_PLAN_LOCOMOTION_FOUNDATION_2026-12-18_KR.md`는 CMC API를 기준으로 작성되어 그대로 쓸 수 없습니다. 가속 정보는 Mover 동기화 상태에 복제되는 이동 의도(`MoveDirectionIntent`)에서 읽습니다. |
+| R6 | 제자리 회전을 구현합니다. AnimInstance에 `RootYawOffset`을 추가해 정지 중에만 root 뼈를 역회전시키고, 임계각(약 90°)을 넘으면 Lyra Turn 애니메이션을 재생합니다. 이동 중에는 현재처럼 몸 전체가 회전해도 자연스럽습니다. | 5 | R5의 정지·출발 상태와 맞물리므로 그 뒤에 둡니다. |
+| R7 | 발 IK를 적용합니다. Foot Placement, Leg IK, 골반 보정을 넣고 경사면 테스트 맵에서 확인합니다. 평지에서 floor hover 간격이 확인되면 메시 Z 오프셋도 함께 맞춥니다. | 1 | 그래프의 마지막 후처리 단계이므로, 출발·회전 애니메이션이 확정된 뒤에 조정해야 다시 손보는 일이 없습니다. |
+
+---
+
+## 8. 미확인 사항 및 외부 에셋
+
+- R5와 R6에는 Lyra 에셋이 필요합니다(`MM_Rifle_*` 출발·정지 클립, Turn 90 애니메이션, `MM_Rifle_Idle_Hipfire`). 가져오기 전에 의존성 목록을 뽑아 범위를 확인합니다.
+- R3 착수 전에 `MM_Rifle_Reload`가 AnimMontage인지 AnimSequence인지 확인해야 합니다. 시퀀스라면 몽타주를 새로 만들어야 합니다.
+- 평지에서 Mover floor hover 간격의 존재 여부는 R0에서 측정합니다. → 측정 완료: 2.4cm입니다. R0 결과 전체는 `Docs/AnimationIssues/R0_BASELINE_2026-12-20_KR.md`에 있습니다.
+- 제자리 회전과 ADS가 서버 히트 검증(카메라 위치 기준 허용 오차)에 영향을 주지 않는지 R4와 R6에서 확인합니다.
+
+---
+
+## 9. 관련 문서
+
+- `Docs/CODE_PLAN_LOCOMOTION_REWORK_2026-12-18_KR.md` — 로코모션 재정비 전체 분석 (원인 1~6, U1~U5)
+- `Docs/CODE_PLAN_LOCOMOTION_FOUNDATION_2026-12-18_KR.md` — 단계 A 상세 계획 (CMC 기준, R5에서 Mover 기준으로 재작성 예정)
+- `Docs/CODE_PLAN_ANIMATION_LAYERS_2026-12-14_KR.md` — 무기 Anim Layer 최초 구현 계획
+- `Docs/CODE_REVIEW_ANIMATION_LAYERS_2026-12-14_KR.md` — 제안 #2 (레이어 해제·재연결)
+- `Docs/CODE_PLAN_MOVER_FOUNDATION_2026-12-19_KR.md` — Mover 전환 계획
