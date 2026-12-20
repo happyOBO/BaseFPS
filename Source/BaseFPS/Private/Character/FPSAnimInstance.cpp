@@ -7,6 +7,7 @@
 #include "Animation/AnimSequence.h"
 #include "BaseFPS.h"
 #include "Character/FPSCharacter.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "DefaultMovementSet/CharacterMoverComponent.h"
 #include "DefaultMovementSet/Settings/CommonLegacyMovementSettings.h"
 #include "FPSGameplayTags.h"
@@ -60,8 +61,8 @@ namespace
 		return High;
 	}
 
-	/** A start or stop clip is usable only with the distance curve; without it distance matching has nothing to read. */
-	bool HasDistanceCurve(const UAnimSequence* Sequence, FName CurveName)
+	/** A clip is usable only with the curves the anim instance reads from it: distance for starts and stops, turn yaw for turns. */
+	bool HasCurve(const UAnimSequence* Sequence, FName CurveName)
 	{
 		if (!IsValid(Sequence))
 		{
@@ -74,6 +75,27 @@ namespace
 			return false;
 		}
 		return true;
+	}
+
+	/** Value of a float curve at Time in Sequence. */
+	float EvaluateCurveAt(const UAnimSequence& Sequence, FName CurveName, float Time)
+	{
+		FAnimExtractContext Context;
+		Context.CurrentTime = Time;
+		return Sequence.EvaluateCurveData(CurveName, Context);
+	}
+
+	/** Clears a turn clip that lacks either turn curve. Checked once per weapon, so a bad clip is not reported every frame. */
+	void ValidateTurnClip(TObjectPtr<UAnimSequence>& Sequence, const FFPSTurnInPlaceAnims& TurnAnims)
+	{
+		if (!IsValid(Sequence))
+		{
+			return;
+		}
+		if (!HasCurve(Sequence, TurnAnims.TurnYawWeightCurveName) || !HasCurve(Sequence, TurnAnims.RemainingTurnYawCurveName))
+		{
+			Sequence = nullptr;
+		}
 	}
 }
 
@@ -99,6 +121,14 @@ void UFPSAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	// The cached Mover component skips APawn::GetVelocity's per-call component search. It holds the velocity on every role.
 	Velocity = IsValid(MoverComponent) ? MoverComponent->GetVelocity() : OwningPawn->GetVelocity();
 	ActorRotation = OwningPawn->GetActorRotation();
+
+	// The capsule's axis in mesh space, where the root has to turn about to keep the feet planted while the capsule turns.
+	const USkeletalMeshComponent* MeshComponent = GetSkelMeshComponent();
+	if (IsValid(MeshComponent))
+	{
+		const FVector PivotInMesh = MeshComponent->GetComponentTransform().InverseTransformPosition(OwningPawn->GetActorLocation());
+		RootYawPivot = FVector(PivotInMesh.X, PivotInMesh.Y, 0.0);
+	}
 
 	// Owner and server: the controller's view. Simulated proxies have no controller and get the replicated view pitch.
 	AimRotation = OwningPawn->GetBaseAimRotation();
@@ -129,6 +159,13 @@ void UFPSAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	{
 		LocomotionAnimsSource = WeaponData;
 		LocomotionAnims = IsValid(WeaponData) ? WeaponData->GetLocomotionAnims() : FFPSLocomotionAnims();
+
+		// Turn clips are picked every frame the feet are far enough behind, so drop unusable ones here, once.
+		FFPSTurnInPlaceAnims& TurnAnims = LocomotionAnims.TurnInPlace;
+		ValidateTurnClip(TurnAnims.Left90, TurnAnims);
+		ValidateTurnClip(TurnAnims.Right90, TurnAnims);
+		ValidateTurnClip(TurnAnims.Left180, TurnAnims);
+		ValidateTurnClip(TurnAnims.Right180, TurnAnims);
 	}
 }
 
@@ -150,6 +187,13 @@ void UFPSAnimInstance::NativeThreadSafeUpdateAnimation(float DeltaSeconds)
 	AimPitch = FRotator::NormalizeAxis(AimRotation.Pitch);
 
 	UpdateLocomotionPhase(DeltaSeconds);
+
+	// After the phase: whether the feet may stay behind depends on it.
+	UpdateRootYawOffset(DeltaSeconds);
+	UpdateTurnInPlace(DeltaSeconds);
+
+	// Rotate Root Bone turns the root about the mesh origin. Moving the root by this turns it about the capsule's axis instead.
+	RootYawOffsetTranslation = RootYawPivot - FRotator(0.0, RootYawOffset, 0.0).RotateVector(RootYawPivot);
 }
 
 void UFPSAnimInstance::UpdateLocomotionPhase(float DeltaSeconds)
@@ -236,7 +280,7 @@ void UFPSAnimInstance::EnterStart()
 	const FFPSCardinalAnimSet& Starts =
 		GaitSpeed >= LocomotionAnims.JogMinSpeed ? LocomotionAnims.JogStarts : LocomotionAnims.WalkStarts;
 	UAnimSequence* Sequence = Starts.Get(GetCardinalDirection(IntentDirection));
-	if (!HasDistanceCurve(Sequence, LocomotionAnims.DistanceCurveName))
+	if (!HasCurve(Sequence, LocomotionAnims.DistanceCurveName))
 	{
 		SetLocomotionPhase(EFPSLocomotionPhase::Cycle);
 		return;
@@ -255,7 +299,7 @@ void UFPSAnimInstance::EnterStop()
 	const FFPSCardinalAnimSet& Stops =
 		GaitSpeed >= LocomotionAnims.JogMinSpeed ? LocomotionAnims.JogStops : LocomotionAnims.WalkStops;
 	UAnimSequence* Sequence = Stops.Get(GetCardinalDirection(Direction));
-	if (!HasDistanceCurve(Sequence, LocomotionAnims.DistanceCurveName))
+	if (!HasCurve(Sequence, LocomotionAnims.DistanceCurveName))
 	{
 		SetLocomotionPhase(EFPSLocomotionPhase::Cycle);
 		return;
@@ -336,4 +380,119 @@ void UFPSAnimInstance::SetLocomotionPhase(EFPSLocomotionPhase NewPhase)
 
 	bIsStarting = LocomotionPhase == EFPSLocomotionPhase::Start;
 	bIsStopping = LocomotionPhase == EFPSLocomotionPhase::Stop;
+}
+
+bool UFPSAnimInstance::IsStandingForTurnInPlace() const
+{
+	// The stop clip keeps its feet planted as well, so a look around while stopping does not slide them.
+	return !bIsFalling && (LocomotionPhase == EFPSLocomotionPhase::Idle || LocomotionPhase == EFPSLocomotionPhase::Stop);
+}
+
+void UFPSAnimInstance::UpdateRootYawOffset(float DeltaSeconds)
+{
+	// How far the capsule turned since the last update. The first update has nothing to compare with.
+	const float ActorYaw = static_cast<float>(ActorRotation.Yaw);
+	const float YawDelta = bHasPreviousActorYaw ? FRotator::NormalizeAxis(ActorYaw - PreviousActorYaw) : 0.0f;
+	PreviousActorYaw = ActorYaw;
+	bHasPreviousActorYaw = true;
+
+	if (IsStandingForTurnInPlace())
+	{
+		// The feet stay where they are: turn the root back by what the capsule turned.
+		RootYawOffset = FMath::Clamp(FRotator::NormalizeAxis(RootYawOffset - YawDelta), -MaxRootYawOffset, MaxRootYawOffset);
+		RootYawOffsetSpringState.Reset();
+		return;
+	}
+
+	// Moving or in the air: the feet follow the capsule again.
+	RootYawOffset = UKismetMathLibrary::FloatSpringInterp(RootYawOffset, 0.0f, RootYawOffsetSpringState,
+		RootYawOffsetBlendOutStiffness, 1.0f, DeltaSeconds);
+}
+
+void UFPSAnimInstance::UpdateTurnInPlace(float DeltaSeconds)
+{
+	// Turns play only from the idle pose. A start, a stop or a fall takes over, and the root springs back from there.
+	if (LocomotionPhase != EFPSLocomotionPhase::Idle || bIsFalling)
+	{
+		EndTurnInPlace();
+		return;
+	}
+
+	const FFPSTurnInPlaceAnims& TurnAnims = LocomotionAnims.TurnInPlace;
+
+	if (bIsTurningInPlace)
+	{
+		if (!IsValid(TurnSequence))
+		{
+			EndTurnInPlace();
+			return;
+		}
+
+		// The further behind the feet are, the faster they step, so a quick look around does not leave them dragging.
+		const float PlayRate = static_cast<float>(FMath::GetMappedRangeValueClamped(
+			FVector2D(TurnInPlaceStartAngle, MaxRootYawOffset), TurnPlayRateRange, FMath::Abs(RootYawOffset)));
+		const float Length = TurnSequence->GetPlayLength();
+		const float PreviousTime = TurnTime;
+		TurnTime = FMath::Min(TurnTime + DeltaSeconds * PlayRate, Length);
+
+		// The clip's root is locked; the root yaw offset does its turn. Take off what the clip turned this update, so the
+		// body turns exactly as far as the feet step.
+		const FName RemainingYawCurve = TurnAnims.RemainingTurnYawCurveName;
+		RootYawOffset -= EvaluateCurveAt(*TurnSequence, RemainingYawCurve, TurnTime)
+			- EvaluateCurveAt(*TurnSequence, RemainingYawCurve, PreviousTime);
+
+		// Weight 0: the turn is done and the feet only settle. The settle plays out in the recovery state, where a new turn
+		// can blend in over it.
+		const float TurnYawWeight = EvaluateCurveAt(*TurnSequence, TurnAnims.TurnYawWeightCurveName, TurnTime);
+		if (TurnYawWeight <= UE_KINDA_SMALL_NUMBER || TurnTime >= Length)
+		{
+			TurnRecoverySequence = TurnSequence;
+			TurnRecoveryTime = TurnTime;
+			bIsTurningInPlace = false;
+			bIsTurnRecovering = true;
+		}
+	}
+	else if (bIsTurnRecovering)
+	{
+		if (!IsValid(TurnRecoverySequence))
+		{
+			EndTurnInPlace();
+			return;
+		}
+
+		const float Length = TurnRecoverySequence->GetPlayLength();
+		TurnRecoveryTime = FMath::Min(TurnRecoveryTime + DeltaSeconds, Length);
+		if (TurnRecoveryTime >= Length)
+		{
+			bIsTurnRecovering = false;
+		}
+	}
+
+	// A new turn can start from the idle pose or over the last turn's settle.
+	if (!bIsTurningInPlace && FMath::Abs(RootYawOffset) >= TurnInPlaceStartAngle)
+	{
+		EnterTurnInPlace();
+	}
+}
+
+void UFPSAnimInstance::EnterTurnInPlace()
+{
+	UAnimSequence* Sequence = LocomotionAnims.TurnInPlace.Get(RootYawOffset);
+	if (!IsValid(Sequence))
+	{
+		return;
+	}
+
+	TurnSequence = Sequence;
+	TurnTime = 0.0f;
+	bIsTurningInPlace = true;
+
+	// The recovery state, if active, blends out under the new turn.
+	bIsTurnRecovering = false;
+}
+
+void UFPSAnimInstance::EndTurnInPlace()
+{
+	bIsTurningInPlace = false;
+	bIsTurnRecovering = false;
 }

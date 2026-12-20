@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "Animation/AnimInstance.h"
 #include "Character/FPSCharacterTypes.h"
+#include "Kismet/KismetMathLibrary.h"
 
 #include "FPSAnimInstance.generated.h"
 
@@ -31,6 +32,8 @@ enum class EFPSLocomotionPhase : uint8
  * replicated activation-owned tags of the sprint and aim abilities.
  * Start and stop clips are distance matched here: the start clip follows the distance travelled since the move input began,
  * the stop clip the distance left until the character stops. The move input comes from Mover's replicated sync state.
+ * Standing still, the root yaw offset keeps the feet planted while the capsule turns with the view, and turn in place clips
+ * step the feet around once they fall too far behind. Only the lower body turns; the upper body keeps facing the view.
  */
 UCLASS()
 class BASEFPS_API UFPSAnimInstance : public UAnimInstance
@@ -59,6 +62,20 @@ protected:
 	float GetRemainingStopDistance() const;
 
 	void SetLocomotionPhase(EFPSLocomotionPhase NewPhase);
+
+	/** True while the feet may stay behind the capsule's facing: on the ground and standing or stopping. */
+	bool IsStandingForTurnInPlace() const;
+
+	/** Worker thread: counters the capsule's turn while standing, and springs back to 0 otherwise. */
+	void UpdateRootYawOffset(float DeltaSeconds);
+
+	/** Worker thread: starts, advances and ends the turn in place clips. Runs after UpdateRootYawOffset. */
+	void UpdateTurnInPlace(float DeltaSeconds);
+
+	/** Picks the turn clip for RootYawOffset and starts it. Without one, the feet stay twisted up to MaxRootYawOffset. */
+	void EnterTurnInPlace();
+
+	void EndTurnInPlace();
 
 	/** Below this horizontal speed the character counts as standing still. */
 	UPROPERTY(EditDefaultsOnly, Category = "Locomotion", meta = (ClampMin = "0.0", Units = "CentimetersPerSecond"))
@@ -91,6 +108,22 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Locomotion|Start Stop")
 	FVector2D StartPlayRateClamp = FVector2D(0.5, 2.0);
 
+	/** Once the feet are this far behind the capsule's facing, a turn in place clip plays. */
+	UPROPERTY(EditDefaultsOnly, Category = "Locomotion|Turn In Place", meta = (ClampMin = "0.0", ClampMax = "180.0", Units = "Degrees"))
+	float TurnInPlaceStartAngle = 90.0f;
+
+	/** The feet never fall further behind than this. Past it they turn along with the capsule. */
+	UPROPERTY(EditDefaultsOnly, Category = "Locomotion|Turn In Place", meta = (ClampMin = "0.0", ClampMax = "180.0", Units = "Degrees"))
+	float MaxRootYawOffset = 135.0f;
+
+	/** Play rate of a turn clip when the feet are TurnInPlaceStartAngle (X) up to MaxRootYawOffset (Y) behind. */
+	UPROPERTY(EditDefaultsOnly, Category = "Locomotion|Turn In Place")
+	FVector2D TurnPlayRateRange = FVector2D(1.0, 1.5);
+
+	/** Stiffness of the critically damped spring that turns the feet back to the capsule's facing once the character moves. */
+	UPROPERTY(EditDefaultsOnly, Category = "Locomotion|Turn In Place", meta = (ClampMin = "0.0"))
+	float RootYawOffsetBlendOutStiffness = 80.0f;
+
 	/** The pawn owning the mesh. Null in the AnimBP editor preview, where every value keeps its default. */
 	UPROPERTY(Transient)
 	TObjectPtr<APawn> OwningPawn = nullptr;
@@ -106,6 +139,13 @@ protected:
 	/** Game thread copy of the owner's rotation. */
 	UPROPERTY(Transient)
 	FRotator ActorRotation = FRotator::ZeroRotator;
+
+	/**
+	 * Game thread copy of the capsule's vertical axis in mesh space, at height 0. The capsule turns about it, and it need not
+	 * pass through the mesh's origin: BP_PlayerCharacter sets the body back from the capsule for the first person camera.
+	 */
+	UPROPERTY(Transient)
+	FVector RootYawPivot = FVector::ZeroVector;
 
 	/** Game thread copy of where the owner looks. */
 	UPROPERTY(Transient)
@@ -146,6 +186,18 @@ protected:
 	/** Distance covered since the start clip began. */
 	UPROPERTY(Transient)
 	float StartDistanceTravelled = 0.0f;
+
+	/** Capsule yaw at the last update, to measure how far it turned since. */
+	UPROPERTY(Transient)
+	float PreviousActorYaw = 0.0f;
+
+	/** False until the first update has stored PreviousActorYaw. */
+	UPROPERTY(Transient)
+	bool bHasPreviousActorYaw = false;
+
+	/** State of the spring that turns the feet back while moving. Reset while standing. */
+	UPROPERTY(Transient)
+	FFloatSpringState RootYawOffsetSpringState;
 
 	/** Horizontal speed. Drives the locomotion blend spaces. */
 	UPROPERTY(Transient, BlueprintReadOnly, Category = "Locomotion")
@@ -190,6 +242,43 @@ protected:
 	/** Distance matched time in StopSequence. */
 	UPROPERTY(Transient, BlueprintReadOnly, Category = "Locomotion|Start Stop")
 	float StopTime = 0.0f;
+
+	/**
+	 * Yaw of the feet relative to the capsule, -MaxRootYawOffset to MaxRootYawOffset. Negative when the capsule turned right of
+	 * them. Drives the Rotate Root Bone node on the lower body branch.
+	 */
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "Locomotion|Turn In Place")
+	float RootYawOffset = 0.0f;
+
+	/**
+	 * Component space move of the root that, added after the Rotate Root Bone node's turn about the mesh origin, makes the root
+	 * turn about the capsule's axis (RootYawPivot) instead.
+	 */
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "Locomotion|Turn In Place")
+	FVector RootYawOffsetTranslation = FVector::ZeroVector;
+
+	/** True while a turn clip turns the feet. The TurningInPlace state follows it. */
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "Locomotion|Turn In Place")
+	bool bIsTurningInPlace = false;
+
+	/** True while a finished turn clip settles. The TurnRecovery state follows it; a new turn can blend in over it. */
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "Locomotion|Turn In Place")
+	bool bIsTurnRecovering = false;
+
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "Locomotion|Turn In Place")
+	TObjectPtr<UAnimSequence> TurnSequence = nullptr;
+
+	/** Time in TurnSequence. */
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "Locomotion|Turn In Place")
+	float TurnTime = 0.0f;
+
+	/** The clip the TurnRecovery state plays out: the turn clip that finished turning. */
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "Locomotion|Turn In Place")
+	TObjectPtr<UAnimSequence> TurnRecoverySequence = nullptr;
+
+	/** Time in TurnRecoverySequence. */
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "Locomotion|Turn In Place")
+	float TurnRecoveryTime = 0.0f;
 
 	/** View pitch, -90 (down) to 90 (up). Drives the aim offset. */
 	UPROPERTY(Transient, BlueprintReadOnly, Category = "Aim")

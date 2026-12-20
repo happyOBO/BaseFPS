@@ -22,3 +22,15 @@ UAnimSequence* FFPSCardinalAnimSet::Get(EFPSCardinalDirection Direction) const
 
 	return nullptr;
 }
+
+UAnimSequence* FFPSTurnInPlaceAnims::Get(float RootYawOffset) const
+{
+	const bool bUse180 = FMath::Abs(RootYawOffset) >= Turn180MinAngle;
+
+	// The capsule turned right of the feet: the feet turn right to catch up.
+	if (RootYawOffset < 0.0f)
+	{
+		return (bUse180 && IsValid(Right180)) ? Right180 : Right90;
+	}
+	return (bUse180 && IsValid(Left180)) ? Left180 : Left90;
+}
