@@ -107,6 +107,17 @@ AFPSCharacter::AFPSCharacter(const FObjectInitializer& ObjectInitializer)
 	FirstPersonCamera->FirstPersonScale = 0.6f;
 }
 
+void AFPSCharacter::PostInitializeComponents()
+{
+	Super::PostInitializeComponents();
+
+	// The mesh created its first anim instance while registering, before this; only later re-creations broadcast to us.
+	if (IsValid(Mesh))
+	{
+		Mesh->OnAnimInitialized.AddDynamic(this, &ThisClass::OnBodyAnimInitialized);
+	}
+}
+
 void AFPSCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
 {
 	Super::SetupPlayerInputComponent(PlayerInputComponent);
@@ -253,6 +264,11 @@ void AFPSCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	// Covers pawns that are never unpossessed here, such as simulated proxies of other players on a client.
 	UninitAbilitySystem();
 
+	if (IsValid(Mesh))
+	{
+		Mesh->OnAnimInitialized.RemoveDynamic(this, &ThisClass::OnBodyAnimInitialized);
+	}
+
 	// The server spawned the weapon for this pawn; clients lose their copy through replication.
 	if (HasAuthority() && IsValid(Weapon))
 	{
@@ -308,6 +324,14 @@ void AFPSCharacter::InitAbilitySystem()
 
 	AbilitySystem->InitAbilityActorInfo(FPSPlayerState, this);
 	CachedAbilitySystem = AbilitySystem;
+
+	// Montages from abilities play on the actor info's mesh, which InitFromActor takes with FindComponentByClass: the first
+	// skeletal mesh created, so the body mesh as long as the constructor creates it before FirstPersonMesh. The first person
+	// mesh copies the body pose, so a montage on the body shows on both.
+	const TSharedPtr<FGameplayAbilityActorInfo>& ActorInfo = AbilitySystem->AbilityActorInfo;
+	ensureMsgf(ActorInfo.IsValid() && ActorInfo->SkeletalMeshComponent.Get() == Mesh,
+		TEXT("%s: the ability system plays montages on %s instead of the body mesh"),
+		*GetNameSafe(this), ActorInfo.IsValid() ? *GetNameSafe(ActorInfo->SkeletalMeshComponent.Get()) : TEXT("nothing"));
 }
 
 void AFPSCharacter::UninitAbilitySystem()
@@ -388,6 +412,9 @@ void AFPSCharacter::SpawnDefaultWeapon()
 
 void AFPSCharacter::AttachWeapon()
 {
+	// Before the weapon check: a cleared weapon must take its layers off the body too.
+	RefreshWeaponAnimLayers();
+
 	if (!IsValid(Weapon))
 	{
 		return;
@@ -398,8 +425,6 @@ void AFPSCharacter::AttachWeapon()
 	// The root (first person mesh) carries the actor; the world mesh moves to the body so other players see it in hand.
 	Weapon->AttachToComponent(FirstPersonMesh, AttachRules, WeaponSocketName);
 
-	LinkWeaponAnimLayers();
-
 	USkeletalMeshComponent* WeaponWorldMesh = Weapon->GetWorldMesh();
 	if (!IsValid(WeaponWorldMesh))
 	{
@@ -409,25 +434,47 @@ void AFPSCharacter::AttachWeapon()
 	WeaponWorldMesh->AttachToComponent(GetMesh(), AttachRules, WeaponSocketName);
 }
 
-void AFPSCharacter::LinkWeaponAnimLayers()
+void AFPSCharacter::RefreshWeaponAnimLayers()
 {
-	const UFPSWeaponData* WeaponData = Weapon->GetWeaponData();
-	if (!IsValid(WeaponData))
+	if (!IsValid(Mesh))
 	{
-		UE_LOG(LogBaseFPS, Warning, TEXT("%s: %s has no weapon data to take anim layers from"), *GetNameSafe(this), *GetNameSafe(Weapon));
 		return;
 	}
 
-	const TSubclassOf<UAnimInstance> AnimLayerClass = WeaponData->GetAnimLayerClass();
-	if (!IsValid(AnimLayerClass))
+	const UFPSWeaponData* WeaponData = IsValid(Weapon) ? Weapon->GetWeaponData() : nullptr;
+	if (IsValid(Weapon) && !IsValid(WeaponData))
+	{
+		UE_LOG(LogBaseFPS, Warning, TEXT("%s: %s has no weapon data to take anim layers from"), *GetNameSafe(this), *GetNameSafe(Weapon));
+	}
+
+	const TSubclassOf<UAnimInstance> NewLayerClass = IsValid(WeaponData) ? WeaponData->GetAnimLayerClass() : nullptr;
+	if (IsValid(WeaponData) && !IsValid(NewLayerClass))
 	{
 		UE_LOG(LogBaseFPS, Warning, TEXT("%s: %s has no AnimLayerClass"), *GetNameSafe(this), *GetNameSafe(WeaponData));
+	}
+
+	// Layers the previous weapon linked go back to the body AnimBP's own implementations.
+	if (IsValid(LinkedAnimLayerClass) && LinkedAnimLayerClass != NewLayerClass)
+	{
+		Mesh->UnlinkAnimClassLayers(LinkedAnimLayerClass);
+	}
+
+	LinkedAnimLayerClass = NewLayerClass;
+
+	if (!IsValid(NewLayerClass))
+	{
 		return;
 	}
 
 	// Every machine links the layers on the body mesh. The first person mesh copies the body pose (ABP_FP_Copy), so the arms follow.
-	// Safe when OnRep_Weapon fires again: the engine skips layers already linked to this class (UAnimInstance::LinkAnimClassLayers).
-	GetMesh()->LinkAnimClassLayers(AnimLayerClass);
+	// Safe to repeat for the same class: the engine skips layers already linked to it (UAnimInstance::LinkAnimClassLayers).
+	Mesh->LinkAnimClassLayers(NewLayerClass);
+}
+
+void AFPSCharacter::OnBodyAnimInitialized()
+{
+	// The new anim instance starts with the body AnimBP's own layers; LinkedAnimLayerClass still names what the weapon wants.
+	RefreshWeaponAnimLayers();
 }
 
 void AFPSCharacter::OnRep_Weapon()

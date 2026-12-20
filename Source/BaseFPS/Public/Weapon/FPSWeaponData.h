@@ -9,6 +9,7 @@
 
 class AFPSWeapon;
 class UAnimInstance;
+class UAnimMontage;
 class UFPSAbilitySet;
 
 /**
@@ -31,6 +32,7 @@ public:
 	int32 GetInitialReserveAmmo() const { return InitialReserveAmmo; }
 	float GetReloadDuration() const { return ReloadDuration; }
 	TSubclassOf<UAnimInstance> GetAnimLayerClass() const { return AnimLayerClass; }
+	UAnimMontage* GetReloadMontage() const { return ReloadMontage; }
 
 protected:
 	/** Weapon actor to spawn (BP_Weapon_*). */
@@ -44,6 +46,10 @@ protected:
 	/** Anim layers linked into the holder's body AnimBP while this weapon is held (ABP_WeaponLayers_*, implements ALI_FPSWeaponLayers). */
 	UPROPERTY(EditDefaultsOnly, Category = "Animation")
 	TSubclassOf<UAnimInstance> AnimLayerClass = nullptr;
+
+	/** Played on the holder's body mesh by the reload ability; its UpperBody slot track drives the upper body only (AM_*_Reload). */
+	UPROPERTY(EditDefaultsOnly, Category = "Animation")
+	TObjectPtr<UAnimMontage> ReloadMontage = nullptr;
 
 	/** Health removed by one hit. */
 	UPROPERTY(EditDefaultsOnly, Category = "Fire", meta = (ClampMin = "0.0"))

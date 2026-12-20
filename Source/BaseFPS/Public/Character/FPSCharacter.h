@@ -13,6 +13,7 @@
 
 class AFPSWeapon;
 class UAbilitySystemComponent;
+class UAnimInstance;
 class UCameraComponent;
 class UCapsuleComponent;
 class UFPSInputConfig;
@@ -37,6 +38,7 @@ public:
 	AFPSCharacter(const FObjectInitializer& ObjectInitializer = FObjectInitializer::Get());
 
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
+	virtual void PostInitializeComponents() override;
 	virtual void PossessedBy(AController* NewController) override;
 	virtual void OnRep_PlayerState() override;
 	virtual void UnPossessed() override;
@@ -86,11 +88,21 @@ protected:
 	/** Server: spawns DefaultWeaponData's weapon if this pawn has none yet, and attaches it. */
 	void SpawnDefaultWeapon();
 
-	/** Attaches Weapon's first person mesh to FirstPersonMesh and its world mesh to the body mesh. Runs on every machine. */
+	/**
+	 * Matches the body mesh's anim layers to Weapon, then attaches Weapon's first person mesh to FirstPersonMesh and its world
+	 * mesh to the body mesh. Runs on every machine, also when Weapon is cleared.
+	 */
 	void AttachWeapon();
 
-	/** Links the held weapon's anim layers into the body mesh's anim instance. Called from AttachWeapon on every machine. */
-	void LinkWeaponAnimLayers();
+	/**
+	 * Links the held weapon's anim layers into the body mesh's anim instance and unlinks the ones linked before, so the body
+	 * falls back to its own layer implementations when the weapon goes away. Safe to call again with the same weapon.
+	 */
+	void RefreshWeaponAnimLayers();
+
+	/** The body mesh recreated its anim instance, which drops every linked layer. Links the held weapon's layers again. */
+	UFUNCTION()
+	void OnBodyAnimInitialized();
 
 	UFUNCTION()
 	void OnRep_Weapon();
@@ -146,6 +158,10 @@ protected:
 	/** What the weapon's ability set granted to the current ASC, with the weapon as source object. Server only. */
 	UPROPERTY(Transient)
 	FFPSAbilitySet_GrantedHandles WeaponAbilityHandles;
+
+	/** Anim layer class currently linked into the body mesh for Weapon. Unlinked when the weapon changes. Every machine. */
+	UPROPERTY(Transient)
+	TSubclassOf<UAnimInstance> LinkedAnimLayerClass = nullptr;
 
 	/** Move action value: X is right, Y is forward. Held until the action completes. */
 	UPROPERTY(Transient)
