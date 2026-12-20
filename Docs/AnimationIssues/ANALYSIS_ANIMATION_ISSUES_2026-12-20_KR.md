@@ -183,11 +183,60 @@ ADS(조준)를 구현했습니다. 계획은 `Docs/CODE_PLAN_ADS_2026-12-20_KR.m
 - 조준기 정렬(U7 판단 자료): 조준 상태의 클라이언트 1에서 1인칭 무기 메시의 `Muzzle` 소켓은 카메라 앞 65.0cm, 화면 중앙에서 위로 9.1cm(가로 -0.1cm), 각도로 7.95° 떨어져 있었습니다. 총열 축(메시 Y축)은 시선과 27.8° 어긋났습니다. 따라서 현재 구조(카메라가 `head` 뼈를 따라감, 3인칭 ADS 클립의 자세 그대로)에서는 조준기가 화면 중앙에 정렬되지 않습니다. 정렬은 U7(카메라를 머리 뼈에서 분리)과 조준기 소켓 기준 팔 보정이 함께 필요하므로 별도 단계로 남깁니다. 카메라 위치는 바뀌지 않았으므로 서버 히트 검증에는 영향이 없습니다.
 - 확인하지 않은 것: 지연 에뮬레이션에서의 조준·질주 전환, 조준 중 사격·재장전의 화면 품질, 1인칭 화면에서 ADS 자세의 시각적 품질.
 
+### 7.4 R5 결과 (2026-12-21)
+
+정지 상태에서 출발할 때와 정지할 때의 발 처리를 개선했습니다. 계획은 `Docs/CODE_PLAN_LOCOMOTION_STARTS_2026-12-20_KR.md`(Mover 기준으로 새로 작성)에 있고, 리뷰는 `Docs/CODE_REVIEW_LOCOMOTION_STARTS_2026-12-20_KR.md`(문제 0, 권고 1, 제안 2)에 있습니다. 측정 원본은 `Docs/AnimationIssues/R5_Starts/raw/`에 있습니다.
+
+**코드**
+- `Character/FPSCharacterTypes.h`를 새로 만들어 `FFPSCardinalAnimSet`과 `FFPSLocomotionAnims`를 정의했습니다. `UFPSWeaponData::LocomotionAnims`가 이 구조체를 씁니다.
+- `UFPSAnimInstance`에 Idle/Start/Cycle/Stop 단계 머신을 넣었습니다.
+  - 이동 의도는 Mover 동기화 상태의 `GetMovementIntent()`에서 읽습니다. 이 값은 시뮬레이티드 프록시에도 복제됩니다.
+  - 출발 클립은 지금까지 이동한 거리로, 정지 클립은 남은 제동 거리로 Distance 커브를 이진 탐색해 재생 시간을 정합니다(Distance Matching).
+  - 정지 진입은 직전 프레임 속도로 판정합니다. Mover는 한 프레임 만에 600에서 0으로 멈출 수 있기 때문입니다.
+  - Walk/Jog 클립은 출발과 정지 모두 보행 속도 상한(`MaxSpeed`)으로 고릅니다.
+- `AnimationWarping` 플러그인을 켰습니다.
+
+**에셋**
+- Lyra 라이플 클립 25개를 `/Game/BaseFPS/Characters/Animations/Rifle/`에 가져왔습니다. 정지 자세 `MM_Rifle_Idle_Hipfire`, MM 루프 8개, 출발·정지 클립 16개입니다.
+- `BS_Rifle_Locomotion`은 다음과 같이 바꿨습니다.
+  - Y=0에는 Hipfire 정지 자세를 두었습니다.
+  - Y=300에는 Walk, Y=600에는 Jog의 MM 4방향 루프를 두었습니다.
+  - Y축 입력은 0.15초 SpringDamper로 부드럽게 했습니다.
+- 무기 레이어의 블렌드스페이스 플레이어 두 개를 싱크 그룹 `Locomotion`으로 묶었습니다.
+- `ABP_FPSCharacter`는 다음과 같이 바꿨습니다.
+  - Starting·Stopping 상태를 추가했습니다. 두 상태 모두 SequenceEvaluator를 쓰고, 전이는 관성화(Inertialization) 0.2초입니다.
+  - 상태 머신 출력 뒤에 Orientation Warping과 Stride Warping을 넣었습니다. 공중에서는 꺼지고, Stride 배율은 0.5~1.25로 제한합니다.
+
+**PIE 검증** (클라이언트 2명, PIE_0 데디케이티드 서버)
+- **클립 선택:** W/S/A/D 네 방향에서 클라이언트 1(로컬), 서버, 클라이언트 2(원격)의 12경우 모두 `MM_Rifle_Jog_<방향>_Start`로 출발하고 `MM_Rifle_Jog_<방향>_Stop`으로 정지했습니다.
+- **출발 시간:** 출발 클립은 약 0.3초 뒤 루프로 넘어갔습니다.
+- **정지 시간:** 정지 클립은 남은 약 1초 동안 Hipfire 자세로 가라앉았습니다.
+- **1차 측정에서 고친 문제:**
+  - 로컬에서 정지 단계가 아예 일어나지 않았습니다. 이를 고친 것이 위의 "직전 프레임 속도" 판정입니다.
+  - 원격에서 Walk 정지 클립이 골라졌습니다. 이를 고친 것이 위의 "보행 속도 상한" 선택입니다.
+- **발 미끄러짐:** R0과 같은 `r0_stride.py`로 측정했습니다(W 직진, 600cm/s). 이번 데이터는 0.0126초 간격으로 기록되어 R5 이전 데이터(0.045초)와 간격이 다르므로, 같은 0.045초 간격으로 다시 뽑아 비교했습니다. 아래 수치는 출발 직후 0~0.4초 구간의 발 최소 수평 속도(cm/s)이며, 낮을수록 발이 땅에 고정된 것입니다.
+
+| 뼈 | 로컬 전 → 후 | 원격 전 → 후 |
+|---|---|---|
+| `ball_l` | 191 → 162 | 110 → 109 |
+| `ball_r` | 322 → 135 | 202 → 58 |
+| `foot_l` | 212 → 166 | 117 → 118 |
+| `foot_r` | 305 → 148 | 170 → 57 |
+
+- **출발 결과:** 첫 발(오른발)이 미끄러지는 정도는 로컬에서 절반 이하, 원격에서 약 1/3로 줄었습니다. 왼발은 거의 변하지 않았습니다.
+- **정지 결과:** R5 이전에는 정지 직전 0.16초 동안 발이 16cm에서 2.4cm로 툭 떨어졌습니다. 이제는 정지 클립을 따라 약 0.4초에 걸쳐 내려앉습니다.
+
+**남은 문제와 확인하지 않은 것**
+- 루프 구간에서 왼발의 최소 속도가 R5 전후 모두 약 250~340cm/s로, 디딤발이 고정되지 않습니다. 오른발은 약 110~290입니다. 원인이 루프 클립, Stride Warping의 루트 모션 입력(SequenceEvaluator, teleport=false), 측정 방식 중 어디에 있는지 확인하지 않았습니다. R7(Foot Placement와 Leg IK)에서 함께 봅니다.
+- 시뮬레이티드 프록시는 걷기 상태에서도 Jog 클립을 고릅니다. 걷기 의도를 복제하는 일은 로드맵 11단계에서 판단합니다.
+- 걷기 출발·정지, 대각선 입력, 조준 중 출발, 지연 에뮬레이션은 확인하지 않았습니다. 1인칭 화면에서의 시각 품질도 확인하지 않았습니다.
+- 리뷰 권고 1(무기 레이어 인스턴스도 단계 머신을 중복 계산함)은 R7에서 레이어 구조를 다시 볼 때 처리합니다.
+
 ---
 
 ## 8. 미확인 사항 및 외부 에셋
 
-- R5와 R6에는 Lyra 에셋이 필요합니다(`MM_Rifle_*` 출발·정지 클립, Turn 90 애니메이션, `MM_Rifle_Idle_Hipfire`). 가져오기 전에 의존성 목록을 뽑아 범위를 확인합니다.
+- R5와 R6에는 Lyra 에셋이 필요합니다(`MM_Rifle_*` 출발·정지 클립, Turn 90 애니메이션, `MM_Rifle_Idle_Hipfire`). 가져오기 전에 의존성 목록을 뽑아 범위를 확인합니다. → R5분 완료: 클립과 루프 25개를 가져왔습니다(7.4절). Turn 90 애니메이션은 R6에서 가져옵니다.
 - R3 착수 전에 `MM_Rifle_Reload`가 AnimMontage인지 AnimSequence인지 확인해야 합니다. 시퀀스라면 몽타주를 새로 만들어야 합니다. → 확인 완료: `MM_Rifle_Reload`, `MM_Rifle_Fire`, `MM_Rifle_Equip`은 모두 AnimSequence이므로 R3에서 몽타주를 새로 만듭니다.
 - 평지에서 Mover floor hover 간격의 존재 여부는 R0에서 측정합니다. → 측정 완료: 2.4cm입니다. R0 결과 전체는 `Docs/AnimationIssues/R0_BASELINE_2026-12-20_KR.md`에 있습니다.
 - 제자리 회전과 ADS가 서버 히트 검증(카메라 위치 기준 허용 오차)에 영향을 주지 않는지 R4와 R6에서 확인합니다.
@@ -197,7 +246,10 @@ ADS(조준)를 구현했습니다. 계획은 `Docs/CODE_PLAN_ADS_2026-12-20_KR.m
 ## 9. 관련 문서
 
 - `Docs/CODE_PLAN_LOCOMOTION_REWORK_2026-12-18_KR.md` — 로코모션 재정비 전체 분석 (원인 1~6, U1~U5)
-- `Docs/CODE_PLAN_LOCOMOTION_FOUNDATION_2026-12-18_KR.md` — 단계 A 상세 계획 (CMC 기준, R5에서 Mover 기준으로 재작성 예정)
+- `Docs/CODE_PLAN_LOCOMOTION_FOUNDATION_2026-12-18_KR.md` — 단계 A 상세 계획 (CMC 기준. R5에서 Mover 기준으로 다시 쓴 계획서가 아래에 있습니다)
 - `Docs/CODE_PLAN_ANIMATION_LAYERS_2026-12-14_KR.md` — 무기 Anim Layer 최초 구현 계획
 - `Docs/CODE_REVIEW_ANIMATION_LAYERS_2026-12-14_KR.md` — 제안 #2 (레이어 해제·재연결)
 - `Docs/CODE_PLAN_MOVER_FOUNDATION_2026-12-19_KR.md` — Mover 전환 계획
+- `Docs/CODE_PLAN_LOCOMOTION_STARTS_2026-12-20_KR.md` — R5 출발·정지 계획 (Mover 기준)
+- `Docs/CODE_REVIEW_LOCOMOTION_STARTS_2026-12-20_KR.md` — R5 리뷰 (문제 0, 권고 1, 제안 2)
+- `Docs/AnimationIssues/R5_Starts/` — R5 측정 원본과 중단 시점의 인계 문서

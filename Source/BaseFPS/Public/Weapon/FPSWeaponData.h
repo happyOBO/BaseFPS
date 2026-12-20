@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
+#include "Character/FPSCharacterTypes.h"
 
 #include "FPSWeaponData.generated.h"
 
@@ -32,6 +33,7 @@ public:
 	int32 GetInitialReserveAmmo() const { return InitialReserveAmmo; }
 	TSubclassOf<UAnimInstance> GetAnimLayerClass() const { return AnimLayerClass; }
 	UAnimMontage* GetReloadMontage() const { return ReloadMontage; }
+	const FFPSLocomotionAnims& GetLocomotionAnims() const { return LocomotionAnims; }
 
 protected:
 	/** Weapon actor to spawn (BP_Weapon_*). */
@@ -52,6 +54,10 @@ protected:
 	 */
 	UPROPERTY(EditDefaultsOnly, Category = "Animation")
 	TObjectPtr<UAnimMontage> ReloadMontage = nullptr;
+
+	/** Start and stop clips the holder's body AnimBP plays by distance matching while this weapon is held. */
+	UPROPERTY(EditDefaultsOnly, Category = "Animation")
+	FFPSLocomotionAnims LocomotionAnims;
 
 	/** Health removed by one hit. */
 	UPROPERTY(EditDefaultsOnly, Category = "Fire", meta = (ClampMin = "0.0"))
